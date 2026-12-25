@@ -23,7 +23,14 @@ import { getSongEffect } from './song-effects';
 import { SongEffectRenderer } from './components/SongEffectRenderer';
 import { Song, FileInfo, SortConfig } from './types';
 import { fetchVersion, fetchSongs, sendPatchedChartDownloadNotification } from './utils/api';
-import { ghRaw } from './utils/sources';
+import { getSourceId } from './utils/sources';
+import {
+    getIllustrationCandidates,
+    getIllustrationPath,
+    getLowResIllustrationPath,
+    illustrationUrl,
+    loadFirstAvailableImage,
+} from './utils/illustration';
 import { resourceFetch } from './utils/githubAuth';
 import { exportAllAssets, exportChart } from './utils/export';
 import { BulkDownloadPanel } from './components/BulkDownloadPanel';
@@ -51,6 +58,13 @@ const App: React.FC = () => {
     const [files, setFiles] = useState<FileInfo[]>([]);
     const [availableDifficulties, setAvailableDifficulties] = useState<string[]>([]);
     const [selectedDifficulty, setSelectedDifficulty] = useState<string | null>(null);
+    // 与上游一致：记住上次选择的难度，切到下一首有该难度的曲子时自动沿用。
+    // 用 ref 保存，避免 FileTable 的 onFilesFound 依赖变化而重复探测文件。
+    const preferredDifficultyRef = useRef<string>('IN');
+    const handleSelectDifficulty = useCallback((difficulty: string | null) => {
+        setSelectedDifficulty(difficulty);
+        if (difficulty) preferredDifficultyRef.current = difficulty;
+    }, []);
     const [exportState, setExportState] = useState<ExportState>({ type: null, progress: 0, detail: EMPTY_EXPORT_PROGRESS });
     const [blacklistWarning, setBlacklistWarning] = useState<(BlacklistEntry & { exportType: 'phira' | 'chart' }) | null>(null);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -80,9 +94,10 @@ const App: React.FC = () => {
         ? getSongEffect(selectedSong.name)
         : null;
 
-    // 与上游一致：把正在播放的曲目同步到系统/浏览器媒体控制（锁屏、通知栏）
+    // 与上游一致：把正在播放的曲目同步到系统/浏览器媒体控制（锁屏、通知栏）。
+    // 封面只有缩略图大小，用低清图即可，省下每次切歌加载 1MB+ 原图的流量。
     const jacketUrl = selectedSong
-        ? ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustration/${selectedSong.id}.png`)
+        ? illustrationUrl(getLowResIllustrationPath(selectedSong.id) ?? getIllustrationPath(selectedSong.id, 'AT'))
         : null;
     useMediaSession(activeAudio, selectedSong, jacketUrl);
 
@@ -185,39 +200,49 @@ const App: React.FC = () => {
         }
     }, [songs, handleSongSelect]);
 
-    // Enhanced New UI with preloading and audio state
+    // 曲绘候选：原图 → 低清 → 模糊，当前加速源失败时自动切备用源。
+    // sourceId 参与依赖，保证切换加速源刷新后拿到的候选也对应新源。
+    const sourceId = getSourceId();
+    const illustrationCandidates = React.useMemo(() => {
+        if (!selectedSong || !settings.useNewUi || settings.bulkDownloadMode) return [];
+        return getIllustrationCandidates(selectedSong.id, selectedDifficulty);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedSong, selectedDifficulty, settings.useNewUi, settings.bulkDownloadMode, sourceId]);
+
+    // 按优先级预载第一张可用曲绘，切歌或卸载时取消旧的加载，避免竞态把旧图写回新歌
+    useEffect(() => {
+        if (illustrationCandidates.length === 0) {
+            setBgImage(null);
+            setIsBgLoaded(false);
+            return;
+        }
+        let cancelled = false;
+        setIsBgLoaded(false);
+        void loadFirstAvailableImage(illustrationCandidates, () => cancelled).then(url => {
+            if (cancelled) return;
+            setBgImage(url);
+            setIsBgLoaded(!!url);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [illustrationCandidates]);
+
+    // Enhanced New UI with audio state
     useEffect(() => {
         if (!settings.useNewUi || !selectedSong || settings.bulkDownloadMode) {
             setActiveAudio(prev => {
                 if (prev) prev.pause();
                 return null;
             });
-            setBgImage(null);
-            setIsBgLoaded(false);
             return;
         }
 
         const songId = selectedSong.id;
-        const illustrationUrl = ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustration/${songId}.png`);
-        
-        // Reset loaded state for smooth transition
-        setIsBgLoaded(false);
-        
-        // Preload image
-        const img = new Image();
-        img.src = illustrationUrl;
-        img.onload = () => {
-            setBgImage(illustrationUrl);
-            setIsBgLoaded(true);
-        };
-        img.onerror = () => {
-            setBgImage(null);
-            setIsBgLoaded(false);
-        };
 
         // Audio Setup - Only if preview is enabled
         if (settings.newUiAudioPreview) {
-            const audioUrl = ghRaw(`7aGiven/Phigros_Resource/refs/heads/music/${songId}.ogg`);
+            const audioUrl = illustrationUrl(`music/${songId}.ogg`);
             const audio = new Audio();
             // IMPORTANT: Must set crossOrigin to anonymous BEFORE loading to allow Web Audio API analysis
             audio.crossOrigin = "anonymous"; 
@@ -286,6 +311,11 @@ const App: React.FC = () => {
             })
             .filter((diff): diff is string => diff !== null);
         setAvailableDifficulties(chartDifficulties);
+        setSelectedDifficulty(prev => {
+            if (prev && chartDifficulties.includes(prev)) return prev;
+            if (chartDifficulties.includes(preferredDifficultyRef.current)) return preferredDifficultyRef.current;
+            return chartDifficulties[chartDifficulties.length - 1] ?? null;
+        });
     }, []);
 
     const executeAllAssetsExport = async () => {
@@ -551,7 +581,7 @@ const App: React.FC = () => {
                     isLoadingFiles={!!selectedSong && availableDifficulties.length === 0}
                     difficulties={availableDifficulties}
                     selectedDifficulty={selectedDifficulty}
-                    onSelectDifficulty={setSelectedDifficulty}
+                    onSelectDifficulty={handleSelectDifficulty}
                     onFilesFound={handleFilesFound}
                     exportState={exportState}
                     onExportChart={handleExportChart}
@@ -620,7 +650,7 @@ const App: React.FC = () => {
                                     isLoadingFiles={!!selectedSong && availableDifficulties.length === 0}
                                     difficulties={availableDifficulties}
                                     selectedDifficulty={selectedDifficulty}
-                                    onSelectDifficulty={setSelectedDifficulty}
+                                    onSelectDifficulty={handleSelectDifficulty}
                                     exportState={exportState}
                                     onExportChart={handleExportChart}
                                     onExportAllAssets={handleExportAllAssets}

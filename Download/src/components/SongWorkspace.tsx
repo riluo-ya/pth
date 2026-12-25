@@ -8,6 +8,7 @@ import { ArrowDownTrayIcon, ChevronDownIcon, PhotoIcon } from './Icons';
 import { useSettings } from '../contexts/SettingsContext';
 import { ExportProgressPanel } from './ExportProgressPanel';
 import type { ExportState } from '../utils/exportProgress';
+import { getLowResIllustrationPath, illustrationUrl } from '../utils/illustration';
 
 interface SongWorkspaceProps {
     song: Song | null;
@@ -107,12 +108,20 @@ export const SongWorkspace: React.FC<SongWorkspaceProps> = ({
 
     const isExporting =exportState.type !== null;
     const dim = Math.min(scrollTop / DIM_DISTANCE, 1) * MAX_DIM;
+    const lowResPath = song ? getLowResIllustrationPath(song.id) : null;
+    const lowResUrl = lowResPath ? illustrationUrl(lowResPath) : null;
 
     return (
         <div className="relative h-full min-h-0 overflow-hidden">
-            {/* Illustration layer — 清晰大图，随鼠标轻微漂移（与上游一致） */}
+            {/* Illustration layer — 低清底层 + 清晰大图淡入，随鼠标轻微漂移（与上游一致） */}
             <div className="absolute inset-0 bg-[repeating-linear-gradient(135deg,#141b29_0_10px,#0f1521_10px_20px)]" />
             <div ref={parallaxRef} className="absolute -inset-6 will-change-transform" aria-hidden="true">
+                {lowResUrl && (
+                    <div
+                        className="absolute inset-0 bg-cover bg-center"
+                        style={{ backgroundImage: `url("${lowResUrl}")` }}
+                    />
+                )}
                 <div
                     className="absolute inset-0 bg-cover bg-center transition-[opacity,transform] duration-700 ease-out"
                     style={{
@@ -167,6 +176,7 @@ export const SongWorkspace: React.FC<SongWorkspaceProps> = ({
                                     selectedDifficulty={selectedDifficulty}
                                     onSelectDifficulty={onSelectDifficulty}
                                     selectedSong={song}
+                                    files={files}
                                 />
                             ) : (
                                 <p className="text-sm text-slate-500">没有找到这首曲子的谱面。</p>

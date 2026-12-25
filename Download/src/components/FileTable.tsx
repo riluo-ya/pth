@@ -1,24 +1,27 @@
-
 import React, { useState, useEffect, useCallback } from 'react';
 import { Spinner } from './Spinner';
 import { AssetDownloadWarningPopup } from './AssetDownloadWarningPopup';
 import { Song, FileInfo } from '../types';
 import { probeUrl, sendAssetDownloadNotification } from '../utils/api';
 import { ghRaw } from '../utils/sources';
+import { getLowResIllustrationPath, illustrationUrl } from '../utils/illustration';
 import { resourceFetch } from '../utils/githubAuth';
-import { DIFFICULTY_ORDER } from '../utils/difficulty';
+import { DIFFICULTY_ORDER, getDifficultyColor } from '../utils/difficulty';
+import { getChartDifficulty } from '../hooks/useSongFiles';
 import { hasPerDifficultyIllustrations, ILLUSTRATION_DIFFICULTIES } from '../utils/resourceUrls';
 import { getExtraCharts } from '../extraCharts';
 import { useResourceError } from '../contexts/ResourceErrorContext';
-import { ArrowDownTrayIcon, AudioIcon, DocumentTextIcon, PhotoIcon, InformationCircleIcon } from './Icons';
+import { ArrowDownTrayIcon, InformationCircleIcon } from './Icons';
 import { useSettings } from '../contexts/SettingsContext';
 
 interface FileTableProps {
     selectedSong: Song | null;
     onFilesFound: (files: FileInfo[]) => void;
+    /** 与上游一致：手机端用更大的触控区与预览 */
+    variant?: 'default' | 'mobile';
 }
 
-// 与上游一致的分辨率标注（原表格写在 getResolution 里，这里沿用同一套值）
+// 与上游一致的分辨率标注
 const RESOLUTIONS: Record<string, string> = {
     'Illustration': '2048×1080',
     'Illustration (Low-Res)': '512×270',
@@ -34,19 +37,19 @@ const formatBytes = (bytes?: number): string => {
 const getDownloadName = (file: FileInfo, song: Song) =>
     file.type.startsWith('Chart') ? `Chart_${song.id}_${file.name}` : file.name;
 
-export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound }) => {
+export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound, variant = 'default' }) => {
+    const mobile = variant === 'mobile';
     const { settings } = useSettings();
     const { reportResourceError } = useResourceError();
     const [files, setFiles] = useState<FileInfo[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
 
-    // New state for warning popup
     const [showAssetWarning, setShowAssetWarning] = useState(false);
     const [pendingDownload, setPendingDownload] = useState<{ file: FileInfo; name: string } | null>(null);
 
     const executeDownload = useCallback(async (file: FileInfo, downloadName: string) => {
-        if (downloadingUrl || !selectedSong) return; // Prevent multiple concurrent downloads
+        if (downloadingUrl || !selectedSong) return;
         setDownloadingUrl(file.url);
         try {
             const response = await resourceFetch(file.url, { referrerPolicy: 'no-referrer' });
@@ -69,7 +72,6 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
             }
         } catch (error) {
             console.error('Download failed:', error);
-            // 与上游一致：下载失败给出可见的资源错误弹窗（可重试 / 切换加速源）
             reportResourceError(
                 `下载「${file.name}」失败。`,
                 () => executeDownload(file, downloadName),
@@ -85,14 +87,10 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
 
         const downloadName = getDownloadName(file, selectedSong);
 
-        // Check for chart file and show warning if needed
-        if (file.type.startsWith('Chart')) {
-            const warningShown = localStorage.getItem('phigrosDownloader_assetWarningShown');
-            if (!warningShown) {
-                setPendingDownload({ file, name: downloadName });
-                setShowAssetWarning(true);
-                return;
-            }
+        if (file.type.startsWith('Chart') && !localStorage.getItem('phigrosDownloader_assetWarningShown')) {
+            setPendingDownload({ file, name: downloadName });
+            setShowAssetWarning(true);
+            return;
         }
 
         executeDownload(file, downloadName);
@@ -129,7 +127,7 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
 
             const filesToFind: Promise<FileInfo | null>[] = [];
 
-            // 与上游一致：HEAD 探测同时带回文件大小；已知存在的谱面只补一个体积，
+            // HEAD 探测同时带回文件大小；已知存在的谱面只补一个体积，
             // 就算探测失败也保留该条目，不至于把整张表清空。
             const probe = async (file: FileInfo): Promise<FileInfo | null> => {
                 if (abortController.signal.aborted) return null;
@@ -143,13 +141,11 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
             };
             const branch = (name: string) => ghRaw(`7aGiven/Phigros_Resource/refs/heads/${name}`);
 
-            // 主曲绘
             filesToFind.push(probe({
                 type: 'Illustration', name: `${songId}.png`,
                 url: branch(`illustration/${songId}.png`),
             }));
 
-            // 少数歌曲每个难度各有一张曲绘（上游特有数据，PTH 之前漏了）
             if (hasPerDifficultyIllustrations(songId)) {
                 ILLUSTRATION_DIFFICULTIES.forEach(diff => {
                     filesToFind.push(probe({
@@ -159,7 +155,6 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
                 });
             }
 
-            // 低清 / 模糊曲绘
             filesToFind.push(probe({
                 type: 'Illustration (Low-Res)', name: `${songId}.png`,
                 url: branch(`illustrationLowRes/${songId}.png`),
@@ -169,13 +164,11 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
                 url: branch(`illustrationBlur/${songId}.png`),
             }));
 
-            // 音频
             filesToFind.push(probe({
                 type: 'Audio', name: `${songId}.ogg`,
                 url: branch(`music/${songId}.ogg`),
             }));
 
-            // 四个标准难度的谱面：有难度表时直接列出，没有才逐个探测
             DIFFICULTY_ORDER.forEach(diff => {
                 const file: FileInfo = {
                     type: `Chart (${diff})`,
@@ -189,7 +182,6 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
                 }
             });
 
-            // 难度表里没有、但实际存在的额外谱面（如第九章 SP）
             getExtraCharts(songId).forEach(extra => {
                 const fileName = `${extra.difficulty}.json`;
                 filesToFind.push(withSize({
@@ -226,141 +218,96 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
         };
     }, [selectedSong, onFilesFound]);
 
-    const renderFileIcon = (type: string) => {
-        const className = "w-6 h-6 mr-3 text-slate-400 flex-shrink-0";
-        if (type.startsWith('Illustration')) return <PhotoIcon className={className} />;
-        if (type === 'Audio') return <AudioIcon className={className} />;
-        if (type.startsWith('Chart')) return <DocumentTextIcon className={className} />;
-        return null;
-    }
     const translateFileType = (type: string): string => {
-        if (type === 'Illustration') return '曲绘';
+        const chartDiff = type.match(/^Chart \(([^)]+)\)$/)?.[1] ?? null;
+        if (chartDiff) return `谱面 · ${chartDiff}`;
+        if (type === 'Audio') return '音频';
+        if (type === 'Illustration') return '曲绘（原图）';
         if (type === 'Illustration (Low-Res)') return '曲绘（低分辨率）';
         if (type === 'Illustration (Blur)') return '曲绘（模糊）';
-        if (type === 'Audio') return '音频';
-        if (type.startsWith('Chart (')) {
-            const diff = type.replace('Chart (', '').replace(')', '');
-            return `谱面（${diff}）`;
-        }
         const perDiff = type.match(/^Illustration \((EZ|HD|IN|AT)\)$/);
         if (perDiff) return `曲绘（${perDiff[1]}）`;
         return type;
     };
 
-    const getResolution = (type: string) => RESOLUTIONS[type] ?? null;
+    // 与上游同构：分组展示「曲绘 / 音频 / 谱面」，手机端隐藏体积列并在副行显示格式
+    const previewBox = mobile ? 'w-14' : 'w-12 sm:w-16';
 
     const renderPreview = (file: FileInfo) => {
-        if (!file.type.startsWith('Illustration') || !selectedSong) return null;
-        // 每难度曲绘没有低清版本，直接用自己的文件；其余统一用低清图做缩略图
-        const perDiff = /^Illustration \((EZ|HD|IN|AT)\)$/.test(file.type);
-        const src = perDiff
+        const chartDiff = file.type.match(/^Chart \(([^)]+)\)$/)?.[1] ?? null;
+        if (chartDiff) {
+            const color = getDifficultyColor(chartDiff);
+            return (
+                <div
+                    className={`${previewBox} h-[34px] rounded-[5px] border flex items-center justify-center flex-shrink-0`}
+                    style={{ borderColor: `${color}55` }}
+                >
+                    <span className={`font-bold tracking-[.06em] ${mobile ? 'text-xs' : 'text-[13px]'}`} style={{ color }}>
+                        {chartDiff}
+                    </span>
+                </div>
+            );
+        }
+        if (file.type === 'Audio') {
+            return (
+                <div className={`${previewBox} h-[34px] rounded-[5px] bg-[rgba(34,211,238,.08)] flex items-center justify-center flex-shrink-0`}>
+                    <svg width="16" height="16" fill="#22d3ee" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" /></svg>
+                </div>
+            );
+        }
+        const lowResPath = selectedSong ? getLowResIllustrationPath(selectedSong.id) : null;
+        const src = /^Illustration \((EZ|HD|IN|AT)\)$/.test(file.type)
             ? file.url
-            : ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustrationLowRes/${selectedSong.id}.png`);
+            : lowResPath
+                ? illustrationUrl(lowResPath)
+                : file.url;
         return (
-            <div className="w-12 h-[34px] mr-2 rounded-[5px] overflow-hidden border border-white/[.08] bg-[repeating-linear-gradient(135deg,#1e293b_0_4px,#172033_4px_8px)] flex-shrink-0 align-middle">
-                <img src={src} alt="" loading="lazy" className="w-full h-full object-cover" />
+            <div className={`${previewBox} h-[34px] rounded-[5px] overflow-hidden flex-shrink-0 bg-[repeating-linear-gradient(135deg,#1e293b_0_4px,#172033_4px_8px)]`}>
+                <img
+                    src={src}
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    style={file.type === 'Illustration (Blur)' ? { filter: 'blur(2px)' } : undefined}
+                />
             </div>
         );
     };
 
-    const renderContent = () => {
-        if (isLoading) {
-            return (
-                <div className="flex items-center justify-center gap-3 text-sm text-slate-400 py-10">
-                    <Spinner />
-                    <span>正在检查可用文件…</span>
-                </div>
-            );
-        }
-
-        if (files.length > 0) {
-            return (
-                <div className="flex flex-col rounded-xl border border-white/[.07] bg-white/[.02] overflow-hidden backdrop-blur-sm">
-                    <div className="overflow-x-auto thin-scroll">
-                    <table className="min-w-full text-sm text-left text-slate-300">
-                        <thead>
-                            <tr className="border-b border-white/[.06]">
-                                <th scope="col" className="px-4 py-2.5 font-mono text-[10px] font-medium tracking-[.14em] uppercase text-slate-500">文件类型</th>
-                                <th scope="col" className="px-4 py-2.5 font-mono text-[10px] font-medium tracking-[.14em] uppercase text-slate-500">文件名</th>
-                                <th scope="col" className="px-4 py-2.5 text-right font-mono text-[10px] font-medium tracking-[.14em] uppercase text-slate-500">操作</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {files.map(file => {
-                                const isDownloadingThisFile = downloadingUrl === file.url;
-                                const resolution = getResolution(file.type);
-                                const size = formatBytes(file.size);
-                                return (
-                                <tr key={file.url} className="border-b border-white/[.06] last:border-b-0 hover:bg-[rgba(34,211,238,.04)] transition-colors">
-                                    <th scope="row" className="px-4 py-2.5 font-medium whitespace-nowrap">
-                                        <div className="flex items-center">
-                                            {renderPreview(file)}
-                                            {renderFileIcon(file.type)}
-                                            <span>{translateFileType(file.type)}</span>
-                                            {resolution && settings.advancedInfo && (
-                                                <div className="group relative inline-flex items-center ml-2">
-                                                    <button type="button" className="focus:outline-none" aria-label="分辨率信息">
-                                                        <InformationCircleIcon className="w-4 h-4 text-slate-500 hover:text-brand-cyan cursor-help transition-colors duration-200" />
-                                                    </button>
-                                                    <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 sm:absolute sm:top-auto sm:bottom-full sm:left-1/2 sm:translate-y-0 sm:-translate-x-1/2 mb-0 sm:mb-2 hidden group-hover:block group-focus-within:block w-max max-w-[90vw] sm:max-w-none px-2 py-1 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-[100]">
-                                                        <span className="text-brand-cyan font-mono text-xs font-bold">{resolution}</span>
-                                                        <div className="hidden sm:block absolute top-full left-1/2 -translate-x-1/2 -mt-[5px] w-2.5 h-2.5 bg-slate-900 border-r border-b border-slate-700 rotate-45"></div>
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </th>
-                                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-500">
-                                        <div className="flex flex-col gap-0.5">
-                                            <span className="break-all">{file.name}</span>
-                                            {size && <span className="font-mono text-[10px] text-slate-600">{size}</span>}
-                                            {file.tooltip && (
-                                                <span className="font-sans text-[11px] text-slate-400" title={file.tooltip}>{file.tooltip}</span>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-2.5 text-right">
-                                        <button
-                                            onClick={() => handleDownloadClick(file)}
-                                            disabled={!!downloadingUrl}
-                                            className="inline-flex items-center justify-center gap-2 min-w-[140px] text-[13px] font-semibold text-[#22d3ee] hover:text-[#67e8f9] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                        >
-                                            {isDownloadingThisFile ? (
-                                                <>
-                                                    <Spinner />
-                                                    <span>正在下载资源...</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <ArrowDownTrayIcon className="w-5 h-5" />
-                                                    <span>下载资源</span>
-                                                </>
-                                            )}
-                                        </button>
-                                    </td>
-                                </tr>
-                            )})}
-                        </tbody>
-                    </table>
-                    </div>
-                </div>
-            );
-        }
-
-        return (
-            <div className="flex items-center justify-center h-40 text-slate-500 rounded-b-xl">
-                <p>未找到此歌曲的文件。</p>
-            </div>
-        );
+    const describe = (file: FileInfo): { label: string; meta: string } => {
+        const chartDiff = getChartDifficulty(file);
+        if (chartDiff) return { label: `谱面 · ${chartDiff}`, meta: 'JSON' };
+        if (file.type === 'Audio') return { label: '音频', meta: 'OGG' };
+        return { label: translateFileType(file.type), meta: RESOLUTIONS[file.type] ?? 'PNG' };
     };
 
-    if (!selectedSong) {
+    const mobileMeta = (file: FileInfo): string => {
+        if (getChartDifficulty(file)) return `JSON · ${file.name}`;
+        if (file.type === 'Audio') return `OGG · ${file.name}`;
+        return `PNG · ${RESOLUTIONS[file.type] ?? file.name}`;
+    };
+
+    const translateGroup = (label: string) =>
+        label === 'ILLUSTRATIONS' ? '曲绘' : label === 'AUDIO' ? '音频' : '谱面';
+
+    const groups = [
+        { label: 'ILLUSTRATIONS', items: files.filter(f => f.type.startsWith('Illustration')) },
+        { label: 'AUDIO', items: files.filter(f => f.type === 'Audio') },
+        { label: 'CHARTS', items: files.filter(f => f.type.startsWith('Chart')) },
+    ].filter(g => g.items.length > 0);
+
+    if (isLoading) {
         return (
-            <div className="relative w-full mx-auto overflow-hidden rounded-xl border border-dashed border-slate-700 bg-transparent p-6 text-center">
-                <p className="text-slate-500">从左侧列表选择歌曲以查看可下载的文件。</p>
-                <p className="text-slate-500"></p>
+            <div className="flex items-center justify-center gap-3 text-sm text-slate-400 py-10">
+                <Spinner />
+                <span>正在检查可用文件…</span>
             </div>
         );
+    }
+
+    if (groups.length === 0) {
+        return <p className="py-10 text-center text-sm text-slate-500">未找到此歌曲的文件。</p>;
     }
 
     return (
@@ -370,28 +317,54 @@ export const FileTable: React.FC<FileTableProps> = ({ selectedSong, onFilesFound
                 onConfirm={handleWarningConfirm}
                 onCancel={handleWarningCancel}
             />
-            <div className="relative w-full mx-auto rounded-xl border border-slate-700 bg-slate-800/50 shadow-lg backdrop-blur-sm">
-                 <div className="px-6 py-4 border-b border-slate-700 rounded-t-xl">
-                    <h3 className="font-bold text-lg text-slate-200 flex flex-wrap items-center gap-2">
-                        <span>可用文件：<span className="text-brand-cyan">{selectedSong.name}</span></span>
-
-                        {settings.advancedInfo && (
-                            <div className="group relative inline-flex items-center">
-                                <button type="button" className="focus:outline-none" aria-label="显示歌曲 ID">
-                                    <InformationCircleIcon className="w-5 h-5 text-slate-500 hover:text-brand-cyan cursor-help transition-colors duration-200" />
-                                </button>
-                                <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 sm:absolute sm:top-auto sm:bottom-full sm:left-1/2 sm:translate-y-0 sm:-translate-x-1/2 mb-0 sm:mb-2 hidden group-hover:block group-focus-within:block w-max max-w-[90vw] sm:max-w-[250px] px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-[100]">
-                                    <div className="text-center">
-                                        <span className="text-slate-500 font-bold block mb-0.5 uppercase tracking-wider text-[10px]">歌曲 ID</span>
-                                        <span className="font-mono text-sm text-brand-cyan select-all break-all leading-tight">{selectedSong.id}</span>
+            <div className={`flex flex-col ${mobile ? 'gap-6' : 'gap-7'}`}>
+                {groups.map(group => (
+                    <div key={group.label} className="flex flex-col gap-2">
+                        <span className="font-mono text-[10px] font-medium tracking-[.14em] text-slate-500">
+                            {translateGroup(group.label)}
+                        </span>
+                        <div className="flex flex-col rounded-xl border border-white/[.07] bg-white/[.02] overflow-hidden backdrop-blur-sm">
+                            {group.items.map((file, i) => {
+                                const { label, meta } = describe(file);
+                                const isDownloadingThis = downloadingUrl === file.url;
+                                return (
+                                    <div
+                                        key={file.url}
+                                        className={`grid items-center ${mobile ? 'grid-cols-[56px_minmax(0,1fr)_44px] gap-3 pl-3 pr-1.5 py-2.5' : 'grid-cols-[48px_minmax(0,1fr)_36px] sm:grid-cols-[64px_minmax(0,1fr)_auto_auto_36px] gap-3 sm:gap-4 px-3 py-2.5 hover:bg-[rgba(34,211,238,.04)]'} transition-colors ${i ? 'border-t border-white/[.06]' : ''}`}
+                                        title={settings.advancedInfo ? file.url : undefined}
+                                    >
+                                        {renderPreview(file)}
+                                        <div className="flex flex-col min-w-0">
+                                            <span className="flex items-center gap-1.5 text-sm leading-[1.3] text-slate-200">
+                                                {label}
+                                                {file.tooltip && (
+                                                    <span title={file.tooltip} className="text-slate-500 hover:text-[#22d3ee] cursor-help">
+                                                        <InformationCircleIcon className="w-3.5 h-3.5" />
+                                                    </span>
+                                                )}
+                                            </span>
+                                            <span className="font-mono text-[11px] text-slate-500 truncate">
+                                                {mobile ? mobileMeta(file) : file.name}
+                                            </span>
+                                        </div>
+                                        {!mobile && <span className="hidden sm:block font-mono text-[11px] text-slate-500">{meta}</span>}
+                                        {!mobile && <span className="hidden sm:block font-mono text-[11px] text-slate-600 min-w-14 text-right">{formatBytes(file.size)}</span>}
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDownloadClick(file)}
+                                            disabled={!!downloadingUrl}
+                                            aria-label={`下载 ${label}`}
+                                            title={`下载 ${file.name}`}
+                                            className={`${mobile ? 'w-11 h-11 rounded-[10px]' : 'w-9 h-9 rounded-lg'} flex items-center justify-center text-[#22d3ee] hover:bg-[rgba(34,211,238,.12)] transition-colors disabled:cursor-not-allowed ${isDownloadingThis ? '' : 'disabled:opacity-40'}`}
+                                        >
+                                            {isDownloadingThis ? <Spinner /> : <ArrowDownTrayIcon className={mobile ? 'w-[18px] h-[18px]' : 'w-[17px] h-[17px]'} />}
+                                        </button>
                                     </div>
-                                    <div className="hidden sm:block absolute top-full left-1/2 -translate-x-1/2 -mt-[5px] w-2.5 h-2.5 bg-slate-900 border-r border-b border-slate-700 rotate-45"></div>
-                                </div>
-                            </div>
-                        )}
-                    </h3>
-                </div>
-                {renderContent()}
+                                );
+                            })}
+                        </div>
+                    </div>
+                ))}
             </div>
         </>
     );
