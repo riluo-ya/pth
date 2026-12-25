@@ -430,8 +430,8 @@
         async function fetchEncryptedData(filename) {
             const sources = [
                 { id: 'site',     name: '本站',          build: () => '/data/' + filename },
-                { id: 'jsdelivr', name: 'jsDelivr CDN', build: () => 'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/' + filename },
                 { id: 'gcore',    name: 'gcore CDN',    build: () => 'https://gcore.jsdelivr.net/gh/riluo-ya/pth@main/data/' + filename },
+                { id: 'jsdelivr', name: 'jsDelivr CDN', build: () => 'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/' + filename },
                 { id: 'github',   name: 'GitHub Raw',   build: () => 'https://raw.githubusercontent.com/riluo-ya/pth/main/data/' + filename },
             ];
             const errors = [];
@@ -531,12 +531,12 @@
             const providedSig = parts[2];
 
             const now = Date.now();
-            // 有效期 12 小时
-            const expirationTime = timestamp + (12 * 60 * 60 * 1000);
+            // 有效期 24 小时
+            const expirationTime = timestamp + (24 * 60 * 60 * 1000);
 
             if (now > expirationTime) {
                 localStorage.removeItem('access_token');
-                throw new Error('凭证已过期 (超过12小时)');
+                throw new Error('凭证已过期 (超过24小时)');
             }
 
             const signString = `${timestamp}|${uid}`;
