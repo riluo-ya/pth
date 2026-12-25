@@ -4,10 +4,12 @@ import { Spinner } from '../Spinner';
 import { FileTable } from '../FileTable';
 import { AudioPlayerControl } from '../AudioPlayerControl';
 import { ArrowDownTrayIcon, ChevronDownIcon } from '../Icons';
-import { DifficultySelector } from '../DifficultySelector';
 import { useSettings } from '../../contexts/SettingsContext';
 import { ExportProgressPanel } from '../ExportProgressPanel';
 import type { ExportState } from '../../utils/exportProgress';
+import { getLowResIllustrationPath, illustrationUrl } from '../../utils/illustration';
+import { getExtraChart, getExtraCharts } from '../../extraCharts';
+import { DIFFICULTY_ORDER, getDifficultyColor, floorLevel } from '../../utils/difficulty';
 
 interface MobileSongViewProps {
     open: boolean;
@@ -43,6 +45,66 @@ const ProgressBar: React.FC<{ progress: number; className: string }> = ({ progre
     />
 );
 
+/** 手机端紧凑难度卡片：与上游同构（4/5 列整数定数 + 额外 SP + 谱师提示） */
+const DifficultyTiles: React.FC<{
+    song: Song;
+    difficulties: string[];
+    selectedDifficulty: string | null;
+    onSelectDifficulty: (difficulty: string) => void;
+}> = ({ song, difficulties, selectedDifficulty, onSelectDifficulty }) => {
+    const { settings } = useSettings();
+    const slots: string[] = [...DIFFICULTY_ORDER, ...getExtraCharts(song.id).map(e => e.difficulty)];
+
+    return (
+        <div className="flex flex-col gap-2.5">
+            <span className="font-mono text-[10px] font-medium tracking-[.14em] text-slate-500">
+                可选难度
+            </span>
+            <div
+                className={`grid ${slots.length > 4 ? 'grid-cols-5' : 'grid-cols-4'} gap-2`}
+                role="radiogroup"
+                aria-label="难度"
+            >
+                {slots.map(diff => {
+                    const available = difficulties.includes(diff);
+                    const selected = available && diff === selectedDifficulty;
+                    const key = diff as keyof Song['charters'];
+                    const extra = getExtraChart(song.id, diff);
+                    const level = song.difficulties?.[key] ?? extra?.level;
+                    const charter = song.charters?.[key];
+                    const tooltip = [
+                        extra?.tooltip,
+                        settings.advancedInfo && charter ? `谱师：${charter}` : null,
+                    ].filter(Boolean).join('\n');
+                    return (
+                        <button
+                            key={diff}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            disabled={!available}
+                            onClick={() => onSelectDifficulty(diff)}
+                            title={tooltip || undefined}
+                            className="h-[68px] px-3 py-2.5 rounded-[10px] border backdrop-blur-[4px] flex flex-col items-start justify-between disabled:opacity-35 disabled:cursor-not-allowed"
+                            style={{
+                                borderColor: selected ? '#ffffff' : 'rgba(255,255,255,0.08)',
+                                background: selected ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.015)',
+                            }}
+                        >
+                            <span className="font-bold text-[13px] tracking-[.08em]" style={{ color: getDifficultyColor(diff) }}>
+                                {diff}
+                            </span>
+                            <span className={`text-[22px] font-semibold leading-none ${selected ? 'text-white' : 'text-slate-500'}`}>
+                                {available ? floorLevel(level ?? '?') : 'N/A'}
+                            </span>
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+};
+
 /**
  * 手机端的歌曲页：从右侧推入的全屏页面。
  * 顶部是曲绘 hero，中间是标题 / 难度 / 文件列表（可折叠），底部是常驻导出栏。
@@ -70,6 +132,19 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
     const [filesOpen, setFilesOpen] = useState(false);
     const [scrollTop, setScrollTop] = useState(0);
     const scrollRef = useRef<HTMLDivElement>(null);
+    const filesToggleRef = useRef<HTMLButtonElement>(null);
+
+    // 与上游一致：展开单个文件时平滑滚动到文件区，避免展开后内容落在屏幕外
+    const toggleFiles = () => {
+        const next = !filesOpen;
+        setFilesOpen(next);
+        if (next) {
+            requestAnimationFrame(() => {
+                const toggle = filesToggleRef.current;
+                if (toggle) scrollRef.current?.scrollTo({ top: toggle.offsetTop - 72, behavior: 'smooth' });
+            });
+        }
+    };
 
     // 每次推入新页面都从顶部开始，并收起文件列表
     useEffect(() => {
@@ -83,6 +158,15 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
     const dim = Math.min(scrollTop / DIM_DISTANCE, 1) * MAX_DIM;
     const barOpacity = Math.max(0, Math.min(1, (scrollTop - BAR_FADE_START) / BAR_FADE_LENGTH));
 
+    // 与上游一致：先铺 512px 低清曲绘，原图加载完再淡入覆盖。
+    // 这样即使原图加载慢或失败，单曲页也不会只剩斜纹占位背景。
+    const lowResUrl = song
+        ? (() => {
+              const path = getLowResIllustrationPath(song.id);
+              return path ? illustrationUrl(path) : null;
+          })()
+        : null;
+
     // 按钮文案沿用桌面端：没选难度就是「导出全部难度」
     const exportLabel = exportState.type === 'chart'
         ? `导出中 ${Math.round(exportState.progress)}%`
@@ -95,8 +179,13 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
             aria-hidden={!open}
             className={`absolute inset-0 z-10 bg-[#090b10] shadow-[-20px_0_60px_rgba(0,0,0,.5)] transition-[transform,visibility] duration-[340ms] ease-[cubic-bezier(.16,1,.3,1)] ${open ? 'translate-x-0 visible' : 'translate-x-[105%] invisible'}`}
         >
-            {/* Hero 曲绘 */}
+            {/* Hero 曲绘：低清底层 + 高清淡入（与上游一致） */}
             <div className="absolute inset-x-0 top-0 h-[296px] overflow-hidden bg-[repeating-linear-gradient(135deg,#141b29_0_10px,#0f1521_10px_20px)]">
+                <div
+                    className="absolute inset-0 bg-cover bg-center"
+                    style={{ backgroundImage: lowResUrl ? `url("${lowResUrl}")` : 'none' }}
+                    aria-hidden="true"
+                />
                 <div
                     className="absolute inset-0 bg-cover bg-center transition-opacity duration-[600ms] ease-out"
                     style={{ backgroundImage: bgImage ? `url("${bgImage}")` : 'none', opacity: isBgLoaded ? 1 : 0 }}
@@ -115,19 +204,19 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
                     <div className="flex flex-col gap-5">
                         <div className="flex flex-col gap-0.5 min-w-0">
                             <span
-                                className="font-mono text-[11px] font-medium tracking-[.12em] text-[#22d3ee] break-all select-all"
+                                className="relative z-10 self-start -my-1 py-1 font-mono text-[11px] font-medium tracking-[.12em] text-[#22d3ee] break-all select-all cursor-text"
                                 title="歌曲 ID"
                             >
                                 {song.id}
                             </span>
-                            <h2 className="text-[32px] font-bold leading-[1.12] tracking-[-0.01em] text-white break-words">
+                            <h2 className="text-[32px] font-bold leading-[1.12] tracking-[-0.01em] text-white break-words text-balance">
                                 {song.name}
                             </h2>
                             <span className="text-[15px] text-slate-400">{song.composer}</span>
                         </div>
 
                         {settings.newUiAudioPreview && audio && (
-                            <AudioPlayerControl audio={audio} songName={song.name} artist={song.composer} />
+                            <AudioPlayerControl audio={audio} variant="mobile" />
                         )}
 
                         {isLoadingFiles ? (
@@ -142,18 +231,12 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
                                 </div>
                             </div>
                         ) : difficulties.length > 0 ? (
-                            <div className="flex flex-col gap-2.5">
-                                <span className="font-mono text-[10px] font-medium tracking-[.14em] text-slate-500">
-                                    可选难度
-                                </span>
-                                <DifficultySelector
-                                    difficulties={difficulties}
-                                    selectedDifficulty={selectedDifficulty}
-                                    onSelectDifficulty={onSelectDifficulty}
-                                    selectedSong={song}
-                                    highlight={false}
-                                />
-                            </div>
+                            <DifficultyTiles
+                                song={song}
+                                difficulties={difficulties}
+                                selectedDifficulty={selectedDifficulty}
+                                onSelectDifficulty={onSelectDifficulty}
+                            />
                         ) : (
                             <p className="text-sm text-slate-500">这首歌没有找到可用的谱面。</p>
                         )}
@@ -170,8 +253,9 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
 
                         <div className="flex flex-col">
                             <button
+                                ref={filesToggleRef}
                                 type="button"
-                                onClick={() => setFilesOpen(v => !v)}
+                                onClick={toggleFiles}
                                 aria-expanded={filesOpen}
                                 className="h-[52px] flex items-center justify-between border-t border-white/[.06]"
                             >
@@ -191,7 +275,7 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
                             {/* FileTable 负责加载文件并回调难度列表，必须常驻挂载：
                                 折叠时只做视觉隐藏，一旦卸载就再也不会触发加载，难度永远为空。 */}
                             <div className={`pt-1.5 ${filesOpen ? '' : 'hidden'}`}>
-                                <FileTable selectedSong={song} onFilesFound={onFilesFound} />
+                                <FileTable selectedSong={song} onFilesFound={onFilesFound} variant="mobile" />
                             </div>
                         </div>
                     </div>

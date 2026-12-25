@@ -4,7 +4,7 @@ import { Spinner } from '../Spinner';
 import { ErrorIcon, MagnifyingGlassIcon, ChevronDownIcon, ArrowsUpDownIcon } from '../Icons';
 import { Song, SortConfig } from '../../types';
 import { SongFilter } from '../../hooks/useSongFilter';
-import { ghRaw } from '../../utils/sources';
+import { SongThumbnail } from '../SongThumbnail';
 
 interface MobileLibraryProps {
     filter: SongFilter;
@@ -21,28 +21,6 @@ interface MobileLibraryProps {
 }
 
 const ROW_HEIGHT = 60;
-
-/** 列表里的曲绘缩略图，加载失败时留一个斜纹占位，不出现破图 */
-const SongThumbnail: React.FC<{ src: string }> = ({ src }) => {
-    const [loaded, setLoaded] = React.useState(false);
-    const [failed, setFailed] = React.useState(false);
-    return (
-        <span className="relative w-16 h-9 flex-none rounded-md overflow-hidden bg-[repeating-linear-gradient(135deg,#1e293b_0_4px,#172033_4px_8px)]">
-            {!failed && (
-                <img
-                    src={src}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    onLoad={() => setLoaded(true)}
-                    onError={() => setFailed(true)}
-                    className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
-                />
-            )}
-        </span>
-    );
-};
 
 const chip = 'flex-none h-[34px] rounded-[17px] border flex items-center transition-colors';
 
@@ -118,7 +96,7 @@ export const MobileLibrary: React.FC<MobileLibraryProps> = ({
                             className={`absolute left-0 top-0 w-full h-[60px] flex items-center gap-3 px-2.5 rounded-[10px] text-left ${selected ? 'bg-[rgba(34,211,238,0.10)]' : 'active:bg-white/[.04]'}`}
                             style={{ transform: `translateY(${virtualItem.start}px)` }}
                         >
-                            <SongThumbnail src={ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustration/${song.id}.png`)} />
+                            <SongThumbnail songId={song.id} variant="mobile" />
                             <span className="flex-1 min-w-0 flex flex-col gap-px">
                                 <span className={`text-[15px] leading-[1.25] truncate ${selected ? 'text-white' : 'text-slate-300'}`}>
                                     {song.name}
