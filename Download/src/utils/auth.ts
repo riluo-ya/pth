@@ -3,7 +3,7 @@
 // ============================================================
 
 const TOKEN_KEY = 'access_token';
-const TOKEN_VALID_MS = 12 * 60 * 60 * 1000; // 有效期 12 小时
+const TOKEN_VALID_MS = 24 * 60 * 60 * 1000; // 有效期 24 小时
 
 /**
  * djb2 哈希算法（与答题页 / 导航页中的 simpleHash 完全一致）
@@ -23,7 +23,7 @@ export interface TokenValidationResult {
 
 /**
  * 验证 localStorage 中的 access_token
- * 校验项：存在性、格式、时间戳(1小时内)、签名(djb2)
+ * 校验项：存在性、格式、时间戳(24小时内)、签名(djb2)
  */
 export function verifyToken(): TokenValidationResult {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -56,7 +56,7 @@ export function verifyToken(): TokenValidationResult {
 
     if (now > expirationTime) {
         localStorage.removeItem(TOKEN_KEY);
-        return { valid: false, reason: '凭证已过期（超过12小时）' };
+        return { valid: false, reason: '凭证已过期（超过24小时）' };
     }
 
     const signString = `${timestamp}|${uid}`;

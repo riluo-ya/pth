@@ -53,6 +53,7 @@ function localChangelogUrl(): string {
 export const DEFAULT_CHANGELOG_SOURCES: ChangelogSource[] = [
     { url: localChangelogUrl(), label: '本站' },
     { url: '/data/changelog.json', label: '本站（根路径）' },
+    { url: 'https://gcore.jsdelivr.net/gh/riluo-ya/pth@main/data/changelog.json', label: 'gcore CDN' },
     { url: 'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/changelog.json', label: 'CDN' },
     { url: 'https://raw.githubusercontent.com/riluo-ya/pth/main/data/changelog.json', label: 'GitHub' },
 ];

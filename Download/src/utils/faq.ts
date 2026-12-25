@@ -23,6 +23,7 @@ export interface FaqSource {
 /** 数据源按优先级排列，前一个失败自动换下一个 */
 export const DEFAULT_FAQ_SOURCES: FaqSource[] = [
     { url: `/data/faq.json`, label: '本站' },
+    { url: 'https://gcore.jsdelivr.net/gh/riluo-ya/pth@main/data/faq.json', label: 'gcore CDN' },
     { url: 'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/faq.json', label: 'CDN' },
     { url: 'https://raw.githubusercontent.com/riluo-ya/pth/main/data/faq.json', label: 'GitHub' },
 ];

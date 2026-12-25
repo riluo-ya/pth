@@ -7,6 +7,7 @@
   <title>SIGNAL · Phigros Tool Hub</title>
   <meta name="description" content="自定义选项与数字，预览发光、滚动与故障动画。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111214'/%3E%3Cpath d='M8 7h16v5H13v3h11v10H8v-5h11v-2H8z' fill='%23d9e1a1'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://gcore.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="layout.css">
   <style>
@@ -63,9 +64,39 @@
     }
   </style>
   <script>
+    /* PTH 字体加速：直接改写上游已有的 @font-face 规则，优先走 gcore.jsdelivr.net，失败回退本地文件。
+       原地修改而不新增规则，避免两组同名规则同时命中导致字体下载两份。 */
+    (function () {
+      var G = 'https://gcore.jsdelivr.net/gh/riluo-ya/pth@main/signal/assets/';
+      var targets = [
+        { from: 'Saira-variable.ttf', to: G + 'Saira-variable.ttf' },
+        { from: 'Saira-Light.ttf', to: G + 'Saira-Light.ttf' },
+        { from: 'Saira-ExtraBold.ttf', to: G + 'Saira-ExtraBold.ttf' }
+      ];
+      try {
+        for (var i = 0; i < document.styleSheets.length; i++) {
+          var sheet = document.styleSheets[i];
+          if (!sheet.href || sheet.href.indexOf('styles.css') === -1) continue;
+          var rules = sheet.cssRules || [];
+          for (var j = 0; j < rules.length; j++) {
+            var rule = rules[j];
+            if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+            var src = rule.style.getPropertyValue('src');
+            for (var k = 0; k < targets.length; k++) {
+              if (src.indexOf(targets[k].from) !== -1) {
+                var fallback = src.match(/url\(([^)]+)\)/);
+                rule.style.setProperty('src', "url('" + targets[k].to + "') format('truetype')" + (fallback ? ', url(' + fallback[1] + ") format('truetype')" : ''));
+              }
+            }
+          }
+        }
+      } catch (e) { /* 样式表不可读时保持原样 */ }
+    })();
+  </script>
+  <script>
   /* ==========================================================================
      PTH 站点集成：答题验证闸门
-     校验 access_token（时间戳 + djb2 签名，12 小时有效），算法与导航页 /
+     校验 access_token（时间戳 + djb2 签名，24 小时有效），算法与导航页 /
      蓝奏云 / 谱面工坊 / 下载站 / 答题页完全一致。
      未通过时显示「访问受限」遮罩，并完全不加载 studio.js。
      ========================================================================== */
@@ -84,9 +115,9 @@
       if (parts.length !== 3) return '凭证结构错误';
       var ts = parseInt(parts[0], 10);
       if (isNaN(ts)) return '凭证结构错误';
-      if (Date.now() > ts + (12 * 60 * 60 * 1000)) {
+      if (Date.now() > ts + (24 * 60 * 60 * 1000)) {
         try { localStorage.removeItem('access_token'); } catch (e) {}
-        return '凭证已过期 (超过12小时)';
+        return '凭证已过期 (超过24小时)';
       }
       if (parts[2] !== simpleHash(ts + '|' + parts[1])) return '签名校验失败 (凭证可能被篡改)';
       return null;

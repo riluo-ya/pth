@@ -49,8 +49,8 @@
     var DATA_SOURCES = [
         SELF_DIR + 'changelog.json',
         '/data/changelog.json',
-        'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/changelog.json',
         'https://gcore.jsdelivr.net/gh/riluo-ya/pth@main/data/changelog.json',
+        'https://cdn.jsdelivr.net/gh/riluo-ya/pth@main/data/changelog.json',
         'https://raw.githubusercontent.com/riluo-ya/pth/main/data/changelog.json'
     ];
     var EMPTY_TEXT = '暂无信息';

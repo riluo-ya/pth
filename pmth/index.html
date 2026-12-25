@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>谱面工坊 · Phigros Tool Hub</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://gcore.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"
+            onerror="document.write('<script src=&quot;https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js&quot;><\/script>')"></script>
     <style>
         :root {
             --bg-0: #07070a;
@@ -589,10 +590,10 @@
             const uid = parts[1];
             const providedSig = parts[2];
             const now = Date.now();
-            const expirationTime = timestamp + (12 * 60 * 60 * 1000);
+            const expirationTime = timestamp + (24 * 60 * 60 * 1000);
             if (now > expirationTime) {
                 localStorage.removeItem('access_token');
-                throw new Error('凭证已过期 (超过12小时)');
+                throw new Error('凭证已过期 (超过24小时)');
             }
             const signString = `${timestamp}|${uid}`;
             const expectedSig = simpleHash(signString);

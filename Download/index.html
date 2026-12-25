@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>谱面下载器 · Phigros Tool Hub</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- 字体改走 gcore CDN（jsDelivr Gcore 节点），避免国内访问 Google Fonts 缓慢或超时 -->
+    <link rel="preconnect" href="https://gcore.jsdelivr.net" crossorigin>
+    <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
+    <link rel="preload" as="font" type="font/woff2" crossorigin
+          href="https://gcore.jsdelivr.net/npm/@fontsource-variable/saira@5.2.5/files/saira-latin-wght-normal.woff2">
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
-    <link href="https://fonts.googleapis.com/css2?family=Saira:ital,wght@0,100..900;1,100..900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body class="font-saira bg-slate-900 text-slate-200">
     <div id="root"></div>
