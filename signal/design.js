@@ -79,6 +79,10 @@ export const DESIGN_GROUPS=[
 ];
 export const DEFAULT_DESIGN=Object.freeze(Object.fromEntries(DESIGN_FIELDS.map(f=>[f.key,f.value])));
 export const outsideSliderRange=(field,value)=>!field.options&&(value<field.min||value>field.max);
+// Fields declared with a step of one or more only accept integer values.
+// Keyframe interpolation must round them or a frame evaluated between two
+// integer keyframes (for example numberSize 300 → 301) fails validation.
+export const isIntegerDesignField=key=>{const field=byKey.get(key);return Boolean(field&&!field.options&&field.step>=1);};
 export function validateDesign(patch,current=DEFAULT_DESIGN){
   if(!patch||typeof patch!=='object'||Array.isArray(patch))throw new Error('画面参数格式无效。');
   const result={...current};
@@ -88,6 +92,7 @@ export function validateDesign(patch,current=DEFAULT_DESIGN){
     if(field.options){
       if(!field.options.some(option=>option.value===value))throw new Error(`${field.label}选项无效。`);
     }else if(typeof value!=='number'||!Number.isFinite(value)||(field.step>=1&&!Number.isInteger(value)))throw new Error(`${field.label}需为有效${field.step>=1?'整数':'数值'}。`);
+    if(key==='labelGlowStrength' && (value<0||value>4))throw new Error('选项光晕强度需在 0–4 之间。');
     result[key]=value;
   }
   return result;

@@ -1,7 +1,11 @@
+import * as symbols from './reel-symbols.js';
 import {addKeyframe,copyKeyframe,moveKeyframe,removeKeyframe} from './keyframes.js';
+import {SignalRenderer} from './engine.js';
 import {analyzeBeatGrid,getBeatMarkers} from './beat-sync.js';
 import {BUILTIN_THEMES,THEME_COLOR_KEYS,importCustomTheme,normalizeTheme,serializeCustomTheme} from './themes.js';
-import {BUILT_IN_TEMPLATES,addCustomTemplate,applyTemplate,createTemplateFromProject,deleteCustomTemplate,duplicateTemplate,exportTemplate,importTemplate,loadCustomTemplates,saveCustomTemplates} from './templates.js';
+import {BUILT_IN_TEMPLATES,addCustomTemplate,applyTemplate,createTemplateFromProject,deleteCustomTemplate,duplicateTemplate,exportTemplate,getTemplatePreviewTime,importTemplate,loadCommunityTemplates,readCustomTemplates,saveCustomTemplates} from './templates.js';
+import {localizedTemplateError,templateMessage} from './template-i18n.js';
+import {createProjectRenderState} from './project-runtime.js';
 import {createShareUrl,decodeShareFragment,SHARE_FRAGMENT_PREFIX} from './share-config.js';
 import {normalizeLayer} from './layers.js';
 import {BatchExportQueue,createBatchExportInput} from './batch-export.js';
@@ -12,7 +16,7 @@ const number=id=>Number(value(id));
 const download=(data,name,type='application/json')=>{
   const blob=data instanceof Blob?data:new Blob([data],{type}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
 };
-const report=message=>{for(const id of ['form-status','advanced-status'])if($(id))$(id).textContent=message;};
+const report=message=>{for(const id of ['form-status','advanced-status','template-status'])if($(id))$(id).textContent=message;};
 
 export function createLayerListButton(layer,{selected=false,onSelect,documentRef=globalThis.document}={}){
   if(!documentRef?.createElement)throw new Error('当前环境无法创建图层控件。');
@@ -27,13 +31,26 @@ export function createLayerListButton(layer,{selected=false,onSelect,documentRef
 
 export async function initStudioFeatures(app=window.ReplicaApp){
   if(!app)throw new Error('SIGNAL Studio 主控制器尚未就绪。');
+  const templateLocale=document.documentElement.lang||'zh-CN',templateText=(key,values)=>templateMessage(templateLocale,key,values);
+  for(const element of document.querySelectorAll('[data-template-i18n]'))element.textContent=templateText(element.dataset.templateI18n);
+  for(const element of document.querySelectorAll('[data-template-i18n-aria]'))element.setAttribute('aria-label',templateText(element.dataset.templateI18nAria));
   let project=app.getProject(),selectedKeyframeId=null,selectedLayerId=null,customThemes=[];
   try{customThemes=JSON.parse(localStorage.getItem('signal-custom-themes-v1')??'[]').map(theme=>normalizeTheme(theme));}catch{customThemes=[];}
-  let customTemplates=[];try{customTemplates=loadCustomTemplates();}catch{customTemplates=[];}
+  let customTemplates=[],customTemplateIssues=[];
+  try{const library=readCustomTemplates();customTemplates=library.templates;customTemplateIssues=library.invalid;}catch{customTemplates=[];customTemplateIssues=[];}
+  let communityTemplates=[];try{communityTemplates=await loadCommunityTemplates();}catch(error){report(templateText('communityLoadError',{message:localizedTemplateError(error,templateLocale)}));}
 
   const refreshProject=()=>project=app.getProject();
   const update=(patch,message)=>{app.updateProject(patch,message);refreshProject();reflect();};
   const safe=action=>{try{const result=action();if(result?.catch)result.catch(error=>report(error.message));return result;}catch(error){report(error.message);}};
+  const safeTemplate=action=>{try{const result=action();if(result?.catch)result.catch(error=>report(localizedTemplateError(error,templateLocale)));return result;}catch(error){report(localizedTemplateError(error,templateLocale));}};
+  const templateDialog=$('template-dialog'),templateOpen=$('template-open'),templateClose=$('template-close');
+  let selectedTemplateId=BUILT_IN_TEMPLATES[0]?.id??null;
+  templateOpen.onclick=()=>{if(!templateDialog.open)templateDialog.showModal();templateClose.focus({preventScroll:true});};
+  templateClose.onclick=()=>templateDialog.close();
+  templateDialog.addEventListener('cancel',event=>{event.preventDefault();templateDialog.close();});
+  templateDialog.addEventListener('close',()=>templateOpen.focus({preventScroll:true}));
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&templateDialog.open){event.preventDefault();templateDialog.close();}});
 
   for(const button of $('studio-tabs').querySelectorAll('button'))button.addEventListener('click',()=>{
     for(const item of $('studio-tabs').querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===button));
@@ -52,12 +69,31 @@ export async function initStudioFeatures(app=window.ReplicaApp){
   $('timeline-zoom').addEventListener('input',()=>safe(()=>update({timeline:{zoom:number('timeline-zoom')}},'时间轴缩放已更新。')));
 
   function keyframeValue(path,raw){
-    if(/\.(?:label|value|text)$/.test(path))return String(raw);
+    if(/\.(?:label|value|text|leftText|rightText)$/.test(path))return String(raw);
     const parsed=Number(raw);if(!Number.isFinite(parsed))throw new Error('此关键帧需要数值。');return parsed;
   }
+
+  function targetOption(){
+    const target=$('side-option').value;
+    return project.options.some(o=>o.id===target)?target:project.preview.selectedId;
+  }
+  function syncKeyframeInput(){
+    const property=value('keyframe-property').split('.').at(-1);
+    const field=$('keyframe-value');
+    const side=property==='leftText'||property==='rightText';
+    field.placeholder=side?'留空隐藏此侧':'';
+    if(!side && !['value','label'].includes(property))return;
+    refreshProject();
+    const frame=createProjectRenderState(project,app.previewTime());
+    const option=frame.options.find(item=>item.id===targetOption());
+    if(option)field.value=option[property]??(property==='leftText'?'<'+option.label:'>');
+  }
+  $('keyframe-property').addEventListener('change',syncKeyframeInput);
+  $('side-option').addEventListener('change',syncKeyframeInput);
+  $('selected-option').addEventListener('change',syncKeyframeInput);
   function resolvedKeyframePath(){
     const requested=value('keyframe-property');
-    if(requested.startsWith('options.selected.'))return requested.replace('options.selected.',`options.${project.preview.selectedId}.`);
+    if(requested.startsWith('options.selected.'))return requested.replace('options.selected.',`options.${targetOption()}.`);
     if(requested.startsWith('layers.selected.')){if(!selectedLayerId||!selectedLayer())throw new Error('请先在“图层”面板选择一个图层。');return requested.replace('layers.selected.',`layers.${selectedLayerId}.`);}
     return requested;
   }
@@ -67,13 +103,18 @@ export async function initStudioFeatures(app=window.ReplicaApp){
     const track=$('keyframe-track');track.replaceChildren();track.style.width=`${Math.max(100,project.timeline.zoom*100)}%`;
     for(const item of project.timeline.keyframes){
       const marker=document.createElement('button');marker.type='button';marker.className='keyframe-marker';marker.classList.toggle('is-selected',item.id===selectedKeyframeId);marker.style.left=`${item.time/project.timeline.duration*100}%`;marker.title=`${item.path} · ${item.time.toFixed(3)} s`;marker.dataset.id=item.id;
-      marker.addEventListener('click',()=>{selectedKeyframeId=item.id;const editable=editorKeyframePath(item.path);if([...$('keyframe-property').options].some(option=>option.value===editable))$('keyframe-property').value=editable;$('keyframe-value').value=typeof item.value==='object'?JSON.stringify(item.value):String(item.value);$('keyframe-easing').value=item.easing;renderKeyframes();});
+      marker.addEventListener('click',()=>{selectedKeyframeId=item.id;
+        if(item.path.startsWith('options.')){
+          $('side-option').value=item.path.split('.')[1];
+          $('side-option').dispatchEvent(new Event('change'));
+        }
+        const editable=editorKeyframePath(item.path);if([...$('keyframe-property').options].some(option=>option.value===editable))$('keyframe-property').value=editable;$('keyframe-value').value=typeof item.value==='object'?JSON.stringify(item.value):String(item.value);$('keyframe-easing').value=item.easing;renderKeyframes();});
       marker.addEventListener('pointerdown',event=>{event.preventDefault();marker.setPointerCapture(event.pointerId);const rect=track.getBoundingClientRect();const move=moveEvent=>{const time=Math.max(0,Math.min(project.timeline.duration,(moveEvent.clientX-rect.left)/rect.width*project.timeline.duration));const keyframes=moveKeyframe(project.timeline.keyframes,item.id,time,{duration:project.timeline.duration});app.updateProject({timeline:{keyframes}},'关键帧已移动。');refreshProject();renderKeyframes();};marker.addEventListener('pointermove',move);marker.addEventListener('pointerup',()=>marker.removeEventListener('pointermove',move),{once:true});});
       track.append(marker);
     }
   }
   $('keyframe-add').addEventListener('click',()=>safe(()=>{
-    const path=resolvedKeyframePath(),before=new Set(project.timeline.keyframes.map(item=>item.id)),keyframes=addKeyframe(project.timeline.keyframes,{path,time:app.getState().time,value:keyframeValue(path,value('keyframe-value')),easing:value('keyframe-easing')},{duration:project.timeline.duration});selectedKeyframeId=keyframes.find(item=>!before.has(item.id))?.id;update({timeline:{keyframes}},'已在播放头新增关键帧。');
+    const path=resolvedKeyframePath(),before=new Set(project.timeline.keyframes.map(item=>item.id)),keyframes=addKeyframe(project.timeline.keyframes,{path,time:app.previewTime(),value:keyframeValue(path,value('keyframe-value')),easing:value('keyframe-easing')},{duration:project.timeline.duration});selectedKeyframeId=keyframes.find(item=>!before.has(item.id))?.id;update({timeline:{keyframes}},'已在播放头新增关键帧。');
   }));
   $('keyframe-copy').addEventListener('click',()=>safe(()=>{if(!selectedKeyframe())throw new Error('请先选择关键帧。');const keyframes=copyKeyframe(project.timeline.keyframes,selectedKeyframeId,{timeOffset:.1},{duration:project.timeline.duration});selectedKeyframeId=keyframes.find(item=>!project.timeline.keyframes.some(old=>old.id===item.id))?.id;update({timeline:{keyframes}},'关键帧已复制。');}));
   $('keyframe-delete').addEventListener('click',()=>safe(()=>{if(!selectedKeyframe())throw new Error('请先选择关键帧。');const keyframes=removeKeyframe(project.timeline.keyframes,selectedKeyframeId,{duration:project.timeline.duration});selectedKeyframeId=null;update({timeline:{keyframes}},'关键帧已删除。');}));
@@ -113,15 +154,62 @@ export async function initStudioFeatures(app=window.ReplicaApp){
   const moveLayer=direction=>safe(()=>{const layer=selectedLayer();if(!layer)throw new Error('请先选择图层。');const ordered=[...project.layers].sort((a,b)=>a.zIndex-b.zIndex),index=ordered.findIndex(item=>item.id===layer.id),target=index+direction;if(target<0||target>=ordered.length)return;[ordered[index],ordered[target]]=[ordered[target],ordered[index]];update({layers:ordered.map((item,zIndex)=>({...item,zIndex}))},'图层顺序已更新。');});$('layer-up').onclick=()=>moveLayer(1);$('layer-down').onclick=()=>moveLayer(-1);
   $('layer-file').addEventListener('change',event=>safe(async()=>{const layer=selectedLayer(),file=event.target.files?.[0];if(!layer||layer.type!=='image')throw new Error('请先选择图片图层。');if(!file)return;const info=await app.setLayerImageFile(layer.id,file);update({layers:project.layers.map(item=>item.id===layer.id?{...item,name:file.name,fileName:file.name,mimeType:file.type,width:info.width,height:info.height,assetId:layer.id}:item)},'Logo 已载入并加入最终渲染。');}));
 
-  function allTemplates(){return[...BUILT_IN_TEMPLATES,...customTemplates];}
-  function renderTemplates(){const select=$('template-select');select.replaceChildren(...allTemplates().map(template=>{const option=document.createElement('option');option.value=template.id;option.textContent=`${template.builtin?'内置':'本机'} · ${template.name}`;return option;}));}
-  const currentTemplate=()=>allTemplates().find(item=>item.id===value('template-select'));
-  $('template-apply').onclick=()=>safe(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');app.setProject(applyTemplate(template));refreshProject();reflect();report(`已应用模板“${template.name}”。`);});
-  $('template-save').onclick=()=>safe(()=>{const name=prompt('模板名称',project.meta.name);if(!name)return;customTemplates=addCustomTemplate(customTemplates,createTemplateFromProject(project,{id:`custom-${Date.now().toString(36)}`,name}));saveCustomTemplates(customTemplates);renderTemplates();report('模板已保存在本机。');});
-  $('template-copy').onclick=()=>safe(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');customTemplates=duplicateTemplate(customTemplates,template.id,{newId:`custom-${Date.now().toString(36)}`});saveCustomTemplates(customTemplates);renderTemplates();report('模板副本已创建。');});
-  $('template-delete').onclick=()=>safe(()=>{const template=currentTemplate();if(!template||template.builtin)throw new Error('内置模板不能删除。');customTemplates=deleteCustomTemplate(customTemplates,template.id);saveCustomTemplates(customTemplates);renderTemplates();report('自定义模板已删除。');});
-  $('template-import').onclick=()=>{$('template-file').value='';$('template-file').click();};$('template-file').onchange=event=>safe(async()=>{const file=event.target.files?.[0];if(!file)return;customTemplates=addCustomTemplate(customTemplates,importTemplate(await file.text()));saveCustomTemplates(customTemplates);renderTemplates();report('模板已导入。');});
-  $('template-export').onclick=()=>safe(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');download(exportTemplate(template),`${template.id}.signal-template.json`);});
+  const templatePreviewCache=new WeakMap();
+  function templatePreview(template){
+    if(templatePreviewCache.has(template))return templatePreviewCache.get(template);
+    if(template.preview){
+      const image=document.createElement('img');image.className='template-preview-image';image.src=template.preview;image.alt=`${template.name} 预览`;image.loading='lazy';image.decoding='async';
+      templatePreviewCache.set(template,image);return image;
+    }
+    const canvas=document.createElement('canvas'),renderCanvas=document.createElement('canvas'),ratio=Number(template.project.preview.aspect.split(':')[0])/Number(template.project.preview.aspect.split(':')[1]);
+    canvas.width=renderCanvas.width=ratio>=1?320:Math.round(180*ratio);canvas.height=renderCanvas.height=ratio>=1?Math.round(320/ratio):180;
+    canvas.className='template-preview-canvas';canvas.setAttribute('aria-label',templateText('previewAlt',{name:template.name}));
+    let renderer;
+    try{
+      renderer=new SignalRenderer(renderCanvas,{aspect:template.project.preview.aspect,framing:template.project.preview.framing});
+      const frame=createProjectRenderState(template.project,getTemplatePreviewTime(template));
+      renderer.setDesign(frame.design);renderer.render(frame.signalTime,frame.options,frame.view,frame.selectedId,frame.scene);
+      const context=canvas.getContext('2d');if(!context)throw new Error('浏览器无法创建模板预览画布。');
+      context.drawImage(renderCanvas,0,0);
+    }catch(error){
+      const fallback=document.createElement('span');fallback.className='template-preview-error';fallback.textContent=templateText('previewUnavailable');fallback.title=error.message;templatePreviewCache.set(template,fallback);return fallback;
+    }finally{renderer?.dispose();}
+    templatePreviewCache.set(template,canvas);return canvas;
+  }
+  function allTemplates(){return[...BUILT_IN_TEMPLATES,...communityTemplates,...customTemplates];}
+  function renderTemplates(){
+    const templates=allTemplates();
+    if(!templates.some(template=>template.id===selectedTemplateId))selectedTemplateId=templates[0]?.id??null;
+    const categoryMessage=category=>templateText(category==='official'?'categoryOfficial':category==='community'?'categoryCommunity':'categoryLocal');
+    const gallery=$('template-gallery');gallery.replaceChildren();gallery.dataset.templateCount=String(templates.length);gallery.style.setProperty('--template-columns',String(Math.min(3,Math.max(1,Math.ceil(Math.sqrt(templates.length))))));
+    for(const template of templates){
+      const card=document.createElement('article');card.className='template-card';card.setAttribute('role','listitem');
+      const choose=document.createElement('button');choose.type='button';choose.className='template-card-select';choose.dataset.templateId=template.id;choose.setAttribute('aria-pressed',String(template.id===selectedTemplateId));
+      choose.append(templatePreview(template));
+      const heading=document.createElement('div');heading.className='template-card-heading';
+      const title=document.createElement('span');title.className='template-card-title';title.textContent=template.name;
+      const category=document.createElement('span');category.className=`template-category template-category-${template.category}`;category.textContent=categoryMessage(template.category);
+      heading.append(title,category);choose.append(heading);
+      if(template.description){const description=document.createElement('span');description.className='template-card-description';description.textContent=template.description;choose.append(description);}
+      choose.addEventListener('click',()=>{selectedTemplateId=template.id;for(const button of gallery.querySelectorAll('.template-card-select'))button.setAttribute('aria-pressed',String(button===choose));});
+      card.append(choose);
+      if(template.author){
+        const byline=document.createElement('p');byline.className='template-author';
+        const prefix=document.createElement('span');prefix.textContent=templateText('createdByPrefix');byline.append(prefix);
+        const name=document.createElement(template.author.url?'a':'span');name.className='template-author-name';name.textContent=template.author.name;
+        if(template.author.url){name.href=template.author.url;name.target='_blank';name.rel='noopener noreferrer';}
+        byline.append(name);card.append(byline);
+      }
+      gallery.append(card);
+    }
+  }
+  const currentTemplate=()=>allTemplates().find(item=>item.id===selectedTemplateId);
+  $('template-apply').onclick=()=>safeTemplate(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');app.setProject(applyTemplate(template));refreshProject();reflect();report(templateText('applySuccess',{name:template.name}));});
+  $('template-save').onclick=()=>safeTemplate(()=>{const name=prompt(templateText('templateNamePrompt'),project.meta.name);if(!name)return;customTemplates=addCustomTemplate(customTemplates,createTemplateFromProject(project,{id:`custom-${Date.now().toString(36)}`,name}));saveCustomTemplates(customTemplates);renderTemplates();report(templateText('saveSuccess'));});
+  $('template-copy').onclick=()=>safeTemplate(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');const newId=`custom-${Date.now().toString(36)}`;customTemplates=template.category==='community'?addCustomTemplate(customTemplates,{...createTemplateFromProject(template.project,{id:newId,name:templateText('copyName',{name:template.name}),description:template.description}),author:template.author}):duplicateTemplate(customTemplates,template.id,{newId,name:templateText('copyName',{name:template.name})});saveCustomTemplates(customTemplates);renderTemplates();report(templateText('copySuccess'));});
+  $('template-delete').onclick=()=>safeTemplate(()=>{const template=currentTemplate();if(!template||template.builtin)throw new Error('内置模板不能删除。');customTemplates=deleteCustomTemplate(customTemplates,template.id);saveCustomTemplates(customTemplates);renderTemplates();report(templateText('deleteSuccess'));});
+  $('template-import').onclick=()=>{$('template-file').value='';$('template-file').click();};$('template-file').onchange=event=>safeTemplate(async()=>{const file=event.target.files?.[0];if(!file)return;const imported=importTemplate(await file.text());if(allTemplates().some(template=>template.id===imported.id))throw new Error('模板标识已存在。');customTemplates=addCustomTemplate(customTemplates,imported);saveCustomTemplates(customTemplates);renderTemplates();report(templateText('importSuccess'));});
+  $('template-export').onclick=()=>safeTemplate(()=>{const template=currentTemplate();if(!template)throw new Error('模板不存在。');download(exportTemplate(template),`${template.id}.signal-template.json`);});
 
   $('share-create').onclick=()=>safe(()=>{const result=createShareUrl(project,location.href);$('share-link').value=result.url;$('share-status').textContent=result.message;if(result.tooLong)report('分享链接过长，请使用“导出 JSON”。');});
   $('share-copy').onclick=()=>safe(async()=>{if(!$('share-link').value)throw new Error('请先生成分享链接。');await navigator.clipboard.writeText($('share-link').value);report('分享链接已复制。');});
@@ -130,19 +218,20 @@ export async function initStudioFeatures(app=window.ReplicaApp){
   function renderBatch(){const host=$('batch-list');host.replaceChildren();for(const task of queue.list()){const row=document.createElement('div');row.className='batch-item';const label=document.createElement('span');label.textContent=`${task.label||task.id} · ${task.status}${task.error?` · ${task.error}`:''}`;const progress=document.createElement('progress');progress.className='batch-progress';progress.max=1;progress.value=task.progress;row.append(label,progress);host.append(row);}}
   const enqueueProject=(source,label)=>queue.addTask(createBatchExportInput(source,{audioBuffer:source.audio.source==='custom'?app.getCustomAudioBuffer?.()??null:null}),{label,fileNameTemplate:value('batch-filename'),metadata:{label,value:source.options.find(item=>item.id===source.preview.selectedId)?.value??source.options[0]?.value}});
   $('batch-add').onclick=()=>safe(()=>{refreshProject();const label=project.options.find(item=>item.id===project.preview.selectedId)?.label??project.meta.name;enqueueProject(project,label);report('已将当前项目加入批量队列。');});
-  $('batch-add-variants').onclick=()=>safe(()=>{refreshProject();const lines=value('batch-variants').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length)throw new Error('请输入至少一行“标签|数字”。');const selectedId=project.preview.selectedId;for(const [index,line]of lines.entries()){const split=line.indexOf('|');if(split<1)throw new Error(`第 ${index+1} 行需使用“标签|数字”格式。`);const label=line.slice(0,split).trim(),numberValue=line.slice(split+1).trim();if(!label||Array.from(label).length>12)throw new Error(`第 ${index+1} 行标签需为 1–12 个字符。`);if(!/^\d{1,4}$/.test(numberValue))throw new Error(`第 ${index+1} 行数字需为 1–4 位。`);const variant=structuredClone(project),option=variant.options.find(item=>item.id===selectedId);option.label=label;option.value=numberValue;enqueueProject(variant,label);}report(`已批量加入 ${lines.length} 个替换任务。`);});
+  $('batch-add-variants').onclick=()=>safe(()=>{refreshProject();const lines=value('batch-variants').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length)throw new Error('请输入至少一行“标签|字母数字”。');const selectedId=project.preview.selectedId;for(const [index,line]of lines.entries()){const split=line.indexOf('|');if(split<1)throw new Error(`第 ${index+1} 行需使用“标签|字母数字”格式。`);const label=line.slice(0,split).trim(),numberValue=symbols.normalize(line.slice(split+1));if(!label||Array.from(label).length>12)throw new Error(`第 ${index+1} 行标签需为 1–12 个字符。`);if(!symbols.valid(numberValue))throw new Error(`第 ${index+1} 行需填写字母或数字，开头可加一个 -，总长 1–4 个字符。`);const variant=structuredClone(project),option=variant.options.find(item=>item.id===selectedId);option.label=label;option.value=numberValue;enqueueProject(variant,label);}report(`已批量加入 ${lines.length} 个替换任务。`);});
   $('batch-run').onclick=()=>safe(async()=>{await queue.run();report('批量队列已结束，可下载 ZIP。');});$('batch-cancel').onclick=()=>{queue.cancelAll();report('正在取消批量任务。');};$('batch-retry').onclick=()=>safe(async()=>{for(const task of queue.list())if(['failed','cancelled'].includes(task.status))queue.retryTask(task.id);await queue.run();});$('batch-zip').onclick=()=>safe(async()=>download(await queue.createZip(),'signal-batch.zip','application/zip'));
 
   function reflect(){
     project=app.getProject();$('display-mode').value=project.layout.mode;$('layout-mode').value=project.layout.grid;$('layout-spacing').value=project.layout.spacing;$('layout-page').value=project.layout.page+1;$('framing-mode').value=project.preview.framing;
     $('duration-total').value=project.timeline.duration;for(const [key,id]of Object.entries(stageIds))$(id).value=project.timeline.stages[key];$('timeline-zoom').value=project.timeline.zoom;renderKeyframes();
     renderThemePicker();for(const [target,fields]of Object.entries(fontFields))for(const [key,id]of Object.entries(fields))$(id).value=project.typography[target][key]??'';
-    $('audio-source').value=project.audio.source;$('audio-name').textContent=project.audio.source==='custom'?project.audio.name:project.audio.source==='original'?'原版 audio.wav':'无音轨';for(const [key,id]of Object.entries(audioFields)){const input=$(id),current=project.audio[key];if(input.type==='checkbox')input.checked=current;else input.value=current??'';}
+    $('audio-source').value=project.audio.source;$('audio-name').textContent=project.audio.source==='custom'?(app.getCustomAudioBuffer()?project.audio.name:'请重新选择自定义音频文件'):project.audio.source==='original'?'原片音轨':'无音轨';for(const [key,id]of Object.entries(audioFields)){const input=$(id),current=project.audio[key];if(input.type==='checkbox')input.checked=current;else input.value=current??'';}
     for(const [key,id]of Object.entries(beatFields)){const input=$(id);if(input.type==='checkbox')input.checked=project.beat[key];else input.value=project.beat[key];}renderBeatMarkers();renderLayers();renderTemplates();
   }
   window.addEventListener('signal-project-change',event=>{project=event.detail.project;reflect();});
   window.addEventListener('pagehide',()=>queue.dispose(),{once:true});
-  if(location.hash.startsWith(SHARE_FRAGMENT_PREFIX))safe(()=>{app.setProject(decodeShareFragment(location.hash));refreshProject();report('已从分享链接载入项目配置；本地资源需要在本机重新选择。');});
-  reflect();return{queue,refresh:reflect};
+  if(location.hash.startsWith(SHARE_FRAGMENT_PREFIX))safe(()=>{app.setProject(decodeShareFragment(location.hash));refreshProject();report('分享预览不会覆盖本地草稿。要保留修改请导出配置，本地资源需重新选择。');});
+  reflect();
+  if(customTemplateIssues.length)report(`${$('template-status')?.textContent?$('template-status').textContent+' ':''}${templateText('preservedInvalidTemplates',{count:customTemplateIssues.length})}`);
+  return{queue,refresh:reflect};
 }
-

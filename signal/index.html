@@ -20,13 +20,14 @@
     #pth-gate button{font:inherit;font-size:14px;border:none;border-radius:8px;padding:11px 18px;cursor:pointer;min-height:44px}
     #pth-gate .pth-p{background:#22d3ee;color:#062b32;font-weight:700;width:100%}
     #pth-gate .pth-s{background:transparent;color:#94a3b8;font-size:12px;margin-top:10px;width:100%}
-    /* PTH 站点集成：底部来源署名。放在左下角，避开右下角的「导出…」按钮与更新日志浮动按钮 */
-    .pth-credit{position:fixed;left:28px;bottom:10px;z-index:9000;font-size:11px;color:#6b7280;
+    /* PTH 站点集成：来源署名。桌面端放在顶栏中部空白处，避开底栏的帧号控制、导出与更新日志按钮 */
+    .pth-credit{position:fixed;left:50%;top:36px;transform:translateX(-50%);z-index:9000;font-size:11px;color:#6b7280;
       background:rgba(17,18,20,.72);border:1px solid rgba(255,255,255,.06);border-radius:8px;
-      padding:4px 9px;line-height:1.5;text-align:left;pointer-events:auto}
+      padding:4px 9px;line-height:1.5;text-align:left;pointer-events:auto;white-space:nowrap}
     .pth-credit a{color:#9ca3af;text-decoration:none}
     .pth-credit a:hover{color:#d9e1a1;text-decoration:underline}
-    @media (max-width:640px){.pth-credit{font-size:10px;padding:3px 7px;left:12px;bottom:8px}}
+    @media (max-width:1100px){.pth-credit{display:none}}
+    @media (max-width:640px){.pth-credit{display:block;left:12px;top:auto;bottom:8px;transform:none;font-size:10px;padding:3px 7px;white-space:normal}}
     /* PTH 站点集成：返回导航中心按钮 */
     .pth-back{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;color:#b6b8bc;
       text-decoration:none;border:1px solid #3c3f43;border-radius:7px;padding:7px 13px;
@@ -96,7 +97,7 @@
     var err = verify();
     if (err) {
       showGate(err);
-      // 闸门未通过时彻底不加载演出引擎（含其 26 个依赖模块与音频预载）
+      // 闸门未通过时彻底不加载演出引擎（含其依赖模块与音频预载）
       window.__PTH_GATE_BLOCKED__ = true;
     }
   })();
@@ -113,7 +114,12 @@
       <span class="header-divider" aria-hidden="true"></span>
       <span class="wordmark">SIGNAL<span class="wordmark-dot">.</span></span>
     </div>
-    <a class="github-link" href="https://github.com/Lylighte/signal-replica" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <div class="header-actions">
+      <button id="template-open" type="button" class="template-open" aria-haspopup="dialog" aria-controls="template-dialog" data-template-i18n="openLibrary">模板</button>
+      <button id="about-open" type="button" class="header-link about-open" aria-haspopup="dialog" aria-controls="about-dialog" aria-expanded="false">关于</button>
+      <span class="header-action-divider" aria-hidden="true"></span>
+      <a class="github-link" href="https://github.com/Lylighte/signal-replica" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
   </header>
   <main class="workspace">
     <section class="preview" aria-label="动画预览">
@@ -137,19 +143,24 @@
           <div class="play-actions"><button id="play" class="play-button" disabled><span class="play-icon" aria-hidden="true">▶</span><span id="play-label">播放</span></button><button id="restart" class="quiet-button">重播</button><button id="still" class="quiet-button">参考静帧</button></div>
           <div class="time"><span id="current-time">06.63</span><span class="time-divider">/</span><span id="total-time">17.51 s</span></div>
         </div>
-        <label class="sr-only" for="timeline">动画时间，秒</label><input id="timeline" class="timeline" type="range" min="0" max="17.5" step="0.01" value="6.63">
-        <div class="transport-bottom"><span class="keyboard-hint"><kbd>Space</kbd> 播放 / 暂停</span><div class="preview-export-actions"><button id="sound" class="quiet-button" aria-pressed="true">声音开启</button><button id="export-frames" class="play-button">导出…</button></div></div>
+        <label class="sr-only" for="timeline">动画时间，秒</label><input id="timeline" class="timeline" type="range" min="0" max="17.5" step="any" value="6.63">
+        <div class="transport-bottom">
+          <div class="frame-controls">
+            <label title="输入帧号并按回车跳转">F<input id="preview-frame" type="text" inputmode="numeric" aria-label="当前帧" value="0120" autocomplete="off"></label>
+            <label title="预览帧率（1–165），导出时可单独选择"><input id="preview-fps" type="number" min="1" max="165" step="1" value="30" aria-label="预览帧率"> FPS</label>
+          </div><span class="keyboard-hint"><kbd>Space</kbd> 播放 / 暂停</span><div class="preview-export-actions"><button id="sound" class="quiet-button" aria-pressed="true">声音开启</button><button id="export-frames" class="play-button">导出…</button></div></div>
       </div>
     </section>
     <aside class="editor" aria-label="内容编辑">
       <section id="content-panel">
         <div class="editor-heading"><div><span class="eyebrow">CONTENT</span><h2>编辑内容</h2></div><div class="editor-heading-actions"><span id="option-count" class="count-badge">4 项</span><button id="reset" class="text-button">恢复默认内容</button></div></div>
         <div id="preset-picker" hidden><label for="preset-select">选项预设</label><select id="preset-select"></select></div>
-        <div class="column-labels" aria-hidden="true"><span>选项</span><span>数字</span></div><div id="option-list" class="option-list"></div><button id="add-option" class="add-button">＋ 添加选项</button>
+        <div class="column-labels" aria-hidden="true"><span>选项</span><span>字符（≤4）</span></div><div id="option-list" class="option-list"></div><button id="add-option" class="add-button">＋ 添加选项</button>
         <div class="settings-actions"><button id="import-settings" class="quiet-button">导入配置</button><button id="export-settings" class="quiet-button">导出配置</button><a class="quiet-button template-contribute" href="https://github.com/Lylighte/signal-replica/blob/main/templates/README.md" target="_blank" rel="noopener noreferrer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 3h6v6M21 3 11 13M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>贡献模板</a></div>
         <input id="settings-file" type="file" accept=".json,application/json" hidden>
         <div class="single-select" id="single-select-wrap" hidden><label for="selected-option">显示选项</label><select id="selected-option"></select></div>
       </section>
+      <p id="draft-warning" class="design-error" role="alert" hidden></p>
       <p id="form-status" class="form-status" aria-live="polite"></p>
       <section class="design-editor" aria-label="画面参数"><div class="design-heading"><h3>画面参数</h3><button id="reset-design" class="text-button">恢复默认参数</button></div><p class="design-intro">即时更新，参数保存在本机。</p><div id="design-groups"></div><p id="curve-status" class="design-error" role="status" hidden>当前浏览器暂不支持曲面效果。</p></section>
       <div class="editor-footer">
@@ -171,11 +182,17 @@
         <div class="editor-heading"><div><span class="eyebrow">ANIMATION</span><h2>动画与布局</h2></div></div>
         <div class="control-grid"><label>展示模式<select id="display-mode"><option value="grid">同屏网格</option><option value="focus">单项聚焦</option><option value="carousel">轮播展示</option><option value="paged">分页展示</option></select></label><label>网格<select id="layout-mode"><option value="auto">智能自动</option><option value="2x2">2 × 2</option><option value="3x3">3 × 3</option><option value="4x4">4 × 4</option></select></label><label>间距<input id="layout-spacing" type="number" min="0" max="240" step="1" value="0"></label><label>页码<input id="layout-page" type="number" min="1" step="1" value="1"></label><label>画幅适配<select id="framing-mode"><option value="crop">居中裁剪</option><option value="fit">自适应缩放</option><option value="reflow">智能重排</option></select></label></div>
         <details class="studio-group" open><summary>自定义时长</summary><label class="full-control">总时长（秒）<input id="duration-total" type="number" min="0.1" max="3600" step="0.01"></label><div class="control-grid stage-durations"><label>入场<input id="duration-intro" type="number" min="0" step="0.01"></label><label>选择<input id="duration-select" type="number" min="0" step="0.01"></label><label>数字滚动<input id="duration-roll" type="number" min="0" step="0.01"></label><label>稳定<input id="duration-stable" type="number" min="0" step="0.01"></label><label>故障<input id="duration-glitch" type="number" min="0" step="0.01"></label><label>退场<input id="duration-exit" type="number" min="0" step="0.01"></label></div></details>
-        <details class="studio-group" open><summary>关键帧时间轴</summary><label class="full-control">时间轴缩放<input id="timeline-zoom" type="range" min="0.25" max="8" step="0.25" value="1"></label><div id="keyframe-track" class="keyframe-track" aria-label="关键帧轨道"></div><div class="control-grid"><label>参数路径<select id="keyframe-property"><option value="options.selected.value">选中数字</option><option value="options.selected.label">选中标签</option><option value="options.selected.position.x">选中项 X</option><option value="options.selected.position.y">选中项 Y</option><option value="options.selected.scale">选中项缩放</option><option value="options.selected.opacity">选中项透明度</option><option value="layers.selected.x">选中图层 X</option><option value="layers.selected.y">选中图层 Y</option><option value="layers.selected.scale">选中图层缩放</option><option value="layers.selected.rotation">选中图层旋转</option><option value="layers.selected.opacity">选中图层透明度</option><option value="layers.selected.text">选中图层文字</option><option value="effects.glitchStrength">故障强度</option></select></label><label>值<input id="keyframe-value" type="text" value="1"></label><label>缓动<select id="keyframe-easing"><option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In Out</option></select></label></div><div class="button-row"><button id="keyframe-add" type="button">新增</button><button id="keyframe-copy" type="button">复制</button><button id="keyframe-delete" type="button">删除</button></div></details>
+        <details class="studio-group" open><summary>关键帧时间轴</summary><label class="full-control">时间轴缩放<input id="timeline-zoom" type="range" min="0.25" max="8" step="0.25" value="1"></label><div id="keyframe-track" class="keyframe-track" aria-label="关键帧轨道"></div><div class="control-grid"><label>参数路径<select id="keyframe-property"><option value="options.selected.value">选中数字</option><option value="options.selected.label">选中标签</option><option value="options.selected.leftText">选中左标签（&lt;）</option><option value="options.selected.rightText">选中右标签（&gt;）</option><option value="options.selected.position.x">选中项 X</option><option value="options.selected.position.y">选中项 Y</option><option value="options.selected.scale">选中项缩放</option><option value="options.selected.opacity">选中项透明度</option><option value="layers.selected.x">选中图层 X</option><option value="layers.selected.y">选中图层 Y</option><option value="layers.selected.scale">选中图层缩放</option><option value="layers.selected.rotation">选中图层旋转</option><option value="layers.selected.opacity">选中图层透明度</option><option value="layers.selected.text">选中图层文字</option><option value="effects.glitchStrength">故障强度</option></select></label><label>值<input id="keyframe-value" type="text" value="1"></label><label>缓动<select id="keyframe-easing"><option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In Out</option></select></label></div><div class="button-row"><button id="keyframe-add" type="button">新增</button><button id="keyframe-copy" type="button">复制</button><button id="keyframe-delete" type="button">删除</button></div></details>
       </section>
       <section id="appearance-panel" class="studio-panel" hidden>
         <div class="editor-heading"><div><span class="eyebrow">APPEARANCE</span><h2>外观</h2></div></div>
-        <details class="studio-group" open><summary>颜色主题</summary><label class="full-control">主题<select id="theme-select"></select></label><div id="theme-controls" class="control-grid"></div><div class="button-row"><button id="theme-save" type="button">保存主题</button><button id="theme-import" type="button">导入主题</button><button id="theme-export" type="button">导出主题</button><button id="theme-delete" type="button">删除自定义主题</button></div><input id="theme-file" type="file" accept=".json,application/json" hidden></details>
+        <details class="studio-group" open><summary>左右标签</summary>
+<label class="full-control">编辑选项<select id="side-option"></select></label>
+<div class="control-grid"><label>左侧标签<input id="side-left" type="text" autocomplete="off"></label>
+<label>右侧标签<input id="side-right" type="text" autocomplete="off"></label></div>
+<div class="button-row"><button id="side-left-reset" type="button">左侧恢复默认</button><button id="side-right-reset" type="button">右侧恢复默认</button></div>
+<p class="advanced-note">默认左侧跟随选项名，右侧显示 &gt;。留空可隐藏对应标签。</p></details>
+<details class="studio-group" open><summary>颜色主题</summary><label class="full-control">主题<select id="theme-select"></select></label><div id="theme-controls" class="control-grid"></div><div class="button-row"><button id="theme-save" type="button">保存主题</button><button id="theme-import" type="button">导入主题</button><button id="theme-export" type="button">导出主题</button><button id="theme-delete" type="button">删除自定义主题</button></div><input id="theme-file" type="file" accept=".json,application/json" hidden></details>
         <details class="studio-group"><summary>自定义字体</summary><div id="font-controls" class="control-grid"><label>数字字体<input id="number-font-file" type="file" accept=".ttf,.otf,.woff,.woff2,font/*"></label><label>文字字体<input id="text-font-file" type="file" accept=".ttf,.otf,.woff,.woff2,font/*"></label><label>数字字号<input id="number-font-size" type="number" min="1" max="4096"></label><label>文字字号<input id="text-font-size" type="number" min="1" max="4096"></label><label>数字字重<input id="number-font-weight" type="number" min="1" max="1000"></label><label>文字字重<input id="text-font-weight" type="number" min="1" max="1000"></label><label>数字字距<input id="number-letter-spacing" type="number" step="0.1"></label><label>文字字距<input id="text-letter-spacing" type="number" step="0.1"></label><label>数字描边<input id="number-stroke" type="number" min="0" step="0.1"></label><label>文字描边<input id="text-stroke" type="number" min="0" step="0.1"></label><label>数字阴影<input id="number-shadow" type="number" min="0" step="0.1"></label><label>文字阴影<input id="text-shadow" type="number" min="0" step="0.1"></label></div></details>
       </section>
       <section id="audio-panel" class="studio-panel" hidden>
@@ -189,14 +206,24 @@
         <div class="control-grid"><label>类型<select id="layer-type"><option value="text">文字</option><option value="image">图片 / Logo</option></select></label><label>文字<input id="layer-text" type="text" value="SIGNAL"></label><label>图片<input id="layer-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label><label>文字颜色<input id="layer-color" type="text" value="#ffffff"></label><label>文字字号<input id="layer-font-size" type="number" min="1" max="2000" step="1" value="72"></label><label>X<input id="layer-x" type="number" step="1"></label><label>Y<input id="layer-y" type="number" step="1"></label><label>宽<input id="layer-width" type="number" min="1"></label><label>高<input id="layer-height" type="number" min="1"></label><label>旋转<input id="layer-rotation" type="number" step="1"></label><label>透明度<input id="layer-opacity" type="range" min="0" max="1" step="0.01"></label><label>层级<input id="layer-z" type="number" step="1"></label><label>混合<select id="layer-blend"><option value="source-over">正常</option><option value="screen">滤色</option><option value="lighter">发光叠加</option><option value="multiply">正片叠底</option><option value="overlay">叠加</option></select></label><label>遮罩<select id="layer-mask"><option value="none">无</option><option value="rect">矩形</option><option value="rounded">圆角</option><option value="circle">圆形</option></select></label><label>发光<input id="layer-glow" type="number" min="0" step="1"></label><label>入场<select id="layer-enter"><option value="fade">淡入</option><option value="slide-up">上移</option><option value="scale">缩放</option><option value="none">无</option></select></label><label>入场时长<input id="layer-enter-duration" type="number" min="0" step="0.01" value="0.35"></label><label>退场<select id="layer-exit"><option value="fade">淡出</option><option value="slide-down">下移</option><option value="scale">缩放</option><option value="none">无</option></select></label><label>退场时长<input id="layer-exit-duration" type="number" min="0" step="0.01" value="0.35"></label></div><div class="button-row"><button id="layer-add" type="button">添加</button><button id="layer-delete" type="button">删除</button><button id="layer-up" type="button">上移</button><button id="layer-down" type="button">下移</button></div>
       </section>
       <section id="project-panel" class="studio-panel" hidden>
-        <div class="editor-heading"><div><span class="eyebrow">PROJECT</span><h2>模板、分享与批量</h2></div></div>
-        <p class="advanced-note">项目 JSON 的导入与导出保留在默认内容编辑器中；模板、分享和批量任务在此管理。</p>
-        <details class="studio-group" open><summary>模板库</summary><label class="full-control">模板<select id="template-select"></select></label><div class="button-row"><button id="template-apply" type="button">应用</button><button id="template-save" type="button">保存当前</button><button id="template-copy" type="button">复制</button><button id="template-delete" type="button">删除</button><button id="template-import" type="button">导入</button><button id="template-export" type="button">导出</button></div><input id="template-file" type="file" accept=".json,application/json" hidden></details>
+        <div class="editor-heading"><div><span class="eyebrow">PROJECT</span><h2>分享与批量</h2></div></div>
+        <p class="advanced-note">项目 JSON 的导入与导出保留在默认内容编辑器中；分享和批量任务在此管理。</p>
         <details class="studio-group"><summary>分享配置</summary><textarea id="share-link" rows="4" readonly aria-label="分享链接"></textarea><div class="button-row"><button id="share-create" type="button">生成链接</button><button id="share-copy" type="button">复制</button></div><p id="share-status" class="inline-status"></p></details>
-        <details class="studio-group"><summary>批量导出</summary><label class="full-control">文件名模板<input id="batch-filename" type="text" value="signal-{index}-{label}"></label><label class="full-control">批量替换（每行“标签|数字”，替换当前选项）<textarea id="batch-variants" rows="4" placeholder="EZ|10&#10;HD|14"></textarea></label><div id="batch-list" class="batch-list"></div><div class="button-row"><button id="batch-add" type="button">添加当前任务</button><button id="batch-add-variants" type="button">按行批量添加</button><button id="batch-run" type="button">开始队列</button><button id="batch-cancel" type="button">全部取消</button><button id="batch-retry" type="button">重试失败</button><button id="batch-zip" type="button">下载 ZIP</button></div></details>
+        <details class="studio-group"><summary>批量导出</summary><label class="full-control">文件名模板<input id="batch-filename" type="text" value="signal-{index}-{label}"></label><label class="full-control">批量替换（每行“标签|字母数字”，替换当前选项）<textarea id="batch-variants" rows="4" placeholder="EZ|10&#10;HD|14"></textarea></label><div id="batch-list" class="batch-list"></div><div class="button-row"><button id="batch-add" type="button">添加当前任务</button><button id="batch-add-variants" type="button">按行批量添加</button><button id="batch-run" type="button">开始队列</button><button id="batch-cancel" type="button">全部取消</button><button id="batch-retry" type="button">重试失败</button><button id="batch-zip" type="button">下载 ZIP</button></div></details>
       </section>
       </div>
       <p id="advanced-status" class="form-status advanced-status" aria-live="polite"></p>
+    </div>
+  </dialog>
+  <dialog id="template-dialog" class="frame-export-dialog template-dialog" aria-labelledby="template-title">
+    <div class="template-dialog-shell">
+      <header class="template-dialog-header"><div><h2 id="template-title" data-template-i18n="libraryTitle">模板库</h2><p data-template-i18n="libraryDescription">浏览官方与社区模板，选择后应用至当前项目。</p></div><button id="template-close" type="button" class="quiet-button" aria-label="关闭模板库" data-template-i18n-aria="closeLibrary">×</button></header>
+      <div class="template-dialog-content">
+        <div id="template-gallery" class="template-gallery" role="list" aria-label="模板列表" data-template-i18n-aria="galleryLabel"></div>
+        <div class="button-row"><button id="template-apply" type="button" data-template-i18n="apply">应用</button><button id="template-save" type="button" data-template-i18n="saveCurrent">保存当前</button><button id="template-copy" type="button" data-template-i18n="copy">复制</button><button id="template-delete" type="button" data-template-i18n="delete">删除</button><button id="template-import" type="button" data-template-i18n="import">导入</button><button id="template-export" type="button" data-template-i18n="export">导出</button></div>
+        <input id="template-file" type="file" accept=".json,application/json" aria-label="导入模板文件" data-template-i18n-aria="fileInput" hidden>
+        <p id="template-status" class="inline-status" aria-live="polite"></p>
+      </div>
     </div>
   </dialog>
   <dialog id="frame-export-dialog" class="frame-export-dialog" aria-labelledby="frame-export-title">
@@ -225,7 +252,106 @@
       <div class="frame-export-footer"><button id="frame-export-cancel" type="button" class="quiet-button" hidden>取消导出</button><button id="frame-export-start" type="button" class="play-button">生成 MP4</button></div>
     </form>
   </dialog>
-  <audio id="soundtrack" src="assets/audio.wav" preload="metadata"></audio>
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title" aria-describedby="about-subtitle">
+    <div class="about-shell">
+      <header class="about-header">
+        <div>
+          <span class="eyebrow">ABOUT · SIGNAL REPLICA</span>
+          <h2 id="about-title">关于 SIGNAL Replica</h2>
+          <p id="about-subtitle" class="about-subtitle">《Phigros》主线第九章曲目 Desultory Signals 开场“难度提升”动画的交互式网页复刻工具。</p>
+        </div>
+        <button id="about-close" type="button" class="about-close" aria-label="关闭关于弹窗">×</button>
+      </header>
+      <div id="about-body" class="about-body">
+        <section class="about-section" aria-labelledby="about-author-title">
+          <div class="about-section-heading">
+            <span class="eyebrow">AUTHOR</span>
+            <h3 id="about-author-title">项目作者</h3>
+          </div>
+          <div class="about-card about-author-card">
+            <div class="about-person-head">
+              <strong class="about-person-name"><a href="https://space.bilibili.com/349533390" target="_blank" rel="noopener noreferrer">Lylighte</a></strong>
+              <span class="about-role about-role-author">原作者</span>
+            </div>
+            <p class="about-copy">SIGNAL Replica 项目创建者与原作者，原始版权声明：<code>Copyright (c) 2026 Lylighte</code>。</p>
+          </div>
+        </section>
+        <section class="about-section" aria-labelledby="about-contributors-title">
+          <div class="about-section-heading">
+            <span class="eyebrow">MAINTAINERS &amp; CONTRIBUTORS</span>
+            <h3 id="about-contributors-title">维护者与贡献者</h3>
+          </div>
+          <p class="about-lead">以下为参与本项目维护、代码与功能改进的维护者与社区贡献者（非项目原作者）：</p>
+          <div class="about-card-list">
+            <div class="about-card">
+              <div class="about-person-head">
+                <strong class="about-person-name"><a href="https://space.bilibili.com/3546628797500221" target="_blank" rel="noopener noreferrer">chujiamo</a></strong>
+                <span class="about-role">维护者</span>
+              </div>
+              <p class="about-copy">贡献浏览器端 MP4 导出，以及音频编辑、关键帧、图层、字体与模板等扩展功能。</p>
+            </div>
+            <div class="about-card">
+              <div class="about-person-head">
+                <strong class="about-person-name"><a href="https://space.bilibili.com/1330332851" target="_blank" rel="noopener noreferrer">uzjhf-836</a></strong>
+                <span class="about-role">贡献者</span>
+              </div>
+              <p class="about-copy">优化原片动画还原度、运动曲线及视觉特效，完善字符滚轮、独立左右标签与多选项同屏显示，新增逐帧预览控制，并改进渲染性能、离线构建、配置兼容性及自动化测试。</p>
+            </div>
+          </div>
+        </section>
+        <section class="about-section" aria-labelledby="about-thanks-title">
+          <div class="about-section-heading">
+            <span class="eyebrow">SPECIAL THANKS</span>
+            <h3 id="about-thanks-title">特别鸣谢</h3>
+          </div>
+          <ul class="about-list">
+            <li>感谢 <a href="https://space.bilibili.com/414149787" target="_blank" rel="noopener noreferrer">Phigros</a>（Pigeon Games / 鸽游），以及主线第九章曲目 <a href="https://www.bilibili.com/video/BV18LHj6XEDR" target="_blank" rel="noopener noreferrer">Desultory Signals</a> 与<a href="https://www.bilibili.com/video/BV1ucaS6BEPr" target="_blank" rel="noopener noreferrer">开场动画</a>创作者。</li>
+            <li>感谢 <a href="https://github.com/Omnibus-Type/Saira" target="_blank" rel="noopener noreferrer">Saira</a> 字体作者（SIL OFL 1.1），以及 <a href="https://github.com/Vanilagy/mediabunny" target="_blank" rel="noopener noreferrer">Mediabunny</a> / <code>@mediabunny/aac-encoder</code>（MPL-2.0）。</li>
+            <li>感谢反馈问题、分享作品与投稿<a href="https://github.com/Lylighte/signal-replica/blob/main/templates/README.md" target="_blank" rel="noopener noreferrer">社区模板</a>的各位用户。</li>
+          </ul>
+        </section>
+        <section class="about-section" aria-labelledby="about-disclaimer-title">
+          <div class="about-section-heading">
+            <span class="eyebrow">DISCLAIMER</span>
+            <h3 id="about-disclaimer-title">非官方同人声明</h3>
+          </div>
+          <div class="about-disclaimer">
+            <p>本项目为爱好者独立开发的非官方同人技术复刻作品，与《Phigros》、Pigeon Games（鸽游）及原曲版权方无任何官方隶属、授权或合作关系。</p>
+            <p>所有动画渲染与音视频导出均在浏览器本地完成，不会上传用户素材。原作名称、演出元素及内置原版音轨（<code>assets/audio.wav</code>）版权归各自原权利人所有，公开分享或再分发前请自行确认素材授权范围。</p>
+          </div>
+        </section>
+        <section class="about-section" aria-labelledby="about-license-title">
+          <div class="about-section-heading">
+            <span class="eyebrow">LICENSE</span>
+            <h3 id="about-license-title">开源协议</h3>
+          </div>
+          <div class="about-license-list">
+            <div class="about-license-item">
+              <span class="about-license-name">项目源码</span>
+              <a href="https://github.com/Lylighte/signal-replica/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+              <span class="about-license-meta">Copyright (c) 2026 Lylighte</span>
+            </div>
+            <div class="about-license-item">
+              <span class="about-license-name">Saira 字体</span>
+              <a href="https://github.com/Lylighte/signal-replica/blob/main/dist/assets/OFL.txt" target="_blank" rel="noopener noreferrer">SIL Open Font License 1.1</a>
+              <span class="about-license-meta">The Saira Project Authors</span>
+            </div>
+            <div class="about-license-item">
+              <span class="about-license-name">Mediabunny / AAC</span>
+              <a href="https://github.com/Lylighte/signal-replica/blob/main/dist/vendor/MPL-2.0.txt" target="_blank" rel="noopener noreferrer">Mozilla Public License 2.0</a>
+              <span class="about-license-meta">Vanilagy/mediabunny</span>
+            </div>
+          </div>
+          <p class="about-note">使用、修改或分发源码时需保留原作者版权及 MIT 许可声明；内置音轨与用户导入素材不自动适用 MIT License。</p>
+        </section>
+      </div>
+      <footer class="about-footer">
+        <span class="about-footer-hint"><kbd>Esc</kbd> 关闭</span>
+        <button id="about-close-footer" type="button" class="quiet-button about-close-footer">关闭</button>
+      </footer>
+    </div>
+  </dialog>
+  <audio id="soundtrack" preload="metadata"></audio>
 
   <!-- PTH 站点集成：来源署名。原项目为 MIT，此处保留原作者与仓库链接 -->
   <div class="pth-credit">
