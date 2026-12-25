@@ -125,14 +125,45 @@ export const sendAllAssetsDownloadNotification = async (songName: string) => {
 };
 
 /**
- * HEAD 请求，除了判断文件是否存在，还在服务端给出 content-length 时带回文件大小。
- * 与上游 probeUrl 同名同语义，供 useSongFiles / FileTable 显示体积。
+ * 判断文件是否存在，并在服务端给出 content-length 时带回文件大小。
+ *
+ * 与上游 probeUrl 同名同语义，但多一层兜底：部分加速源 / 社区代理不支持 HEAD，
+ * 或对本应正常的请求返回 403/405/429，而 GET 其实能拿到文件。上游直接把这类
+ * 失败当成「文件不存在」，于是曲绘、音频被误删，导出时报「找不到必要文件」——
+ * 表现为「有些歌上游能下、本站不能下」。
+ *
+ * 这里只对「非 404 的失败」用带 Range 的 GET 复核一次，并立刻取消响应体，
+ * 不会把整首音频或曲绘下载下来。明确的 404 仍然直接判定为不存在。
  */
 export const probeUrl = async (url: string): Promise<{ exists: boolean; size: number | null }> => {
     try {
         const response = await resourceFetch(url, { method: 'HEAD', cache: 'no-store' });
-        const length = Number(response.headers.get('content-length'));
-        return { exists: response.ok, size: response.ok && length > 0 ? length : null };
+        if (response.ok) {
+            const length = Number(response.headers.get('content-length'));
+            return { exists: true, size: length > 0 ? length : null };
+        }
+        // 明确不存在：别再浪费一次 GET
+        if (response.status === 404 || response.status === 410) {
+            return { exists: false, size: null };
+        }
+    } catch {
+        // 网络层失败（CORS / 代理拒绝 HEAD）同样落到 GET 复核
+    }
+
+    try {
+        const response = await resourceFetch(url, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: { Range: 'bytes=0-0' },
+        });
+        if (!response.ok) return { exists: false, size: null };
+        const range = response.headers.get('content-range');
+        const total = range
+            ? Number(range.split('/')[1])
+            : Number(response.headers.get('content-length'));
+        // 只借用响应头判定存在性，立刻丢弃响应体
+        void response.body?.cancel().catch(() => {});
+        return { exists: true, size: Number.isFinite(total) && total > 0 ? total : null };
     } catch {
         return { exists: false, size: null };
     }
