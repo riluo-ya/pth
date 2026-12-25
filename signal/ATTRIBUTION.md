@@ -7,10 +7,10 @@
 | 项 | 内容 |
 |---|---|
 | 原项目 | [Lylighte/signal-replica](https://github.com/Lylighte/signal-replica) |
-| 原作者 | Lylighte（贡献者：chujiamo、ZENG Alexandre Qizhi） |
+| 原作者 | Lylighte（维护者：chujiamo；贡献者：uzjhf-836） |
 | 原许可证 | MIT（见 `LICENSE-SIGNAL.md`） |
-| 同步版本 | 上游 `main` 分支，最新提交 `8d2fd6d`（2026-10-29） |
-| 同步范围 | 原仓库 `dist/` 目录全部内容（40 个文件） |
+| 同步版本 | 上游 `main` 分支，提交 `5632e43`（2026-12-25） |
+| 同步范围 | 原仓库 `dist/` 目录全部内容（55 个文件） |
 | 原 README | 见 `README-SIGNAL.md`（原仓库 README 副本） |
 
 ## PTH 做了哪些改动
@@ -25,12 +25,14 @@ PTH **只做站点接入，不改动演出功能本身**。上游 `dist/` 下的
 
 2. **闸门未通过时不加载演出引擎**：把原本的
    `<script type="module" src="studio.js">` 改为条件动态 `import()`。
-   这样未验证时连 26 个依赖模块、`audio.wav` 预载和 Canvas 渲染都不会启动。
+   这样未验证时连其依赖模块、`audio.wav` 预载和 Canvas 渲染都不会启动。
 
 3. **顶栏「返回导航」按钮**：`header .identity` 左侧新增返回按钮，
    窄屏只显示箭头图标，样式沿用页面自身的深色描边风格。
+   上游新增的「模板」「关于」弹窗入口均原样保留。
 
-4. **页面底部署名**：右下角固定显示原项目仓库链接 + MIT 标识。
+4. **页面底部署名**：左下角固定显示原项目仓库链接 + MIT 标识，
+   避开右下角的导出按钮与更新日志浮动按钮。
    原先指向原仓库的 GitHub 链接保留未动。
 
 5. **更新日志弹窗**：引入 `../data/changelog-widget.js`，
