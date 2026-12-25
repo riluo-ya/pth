@@ -36,6 +36,31 @@
     .pth-back:active{transform:translateY(1px)}
     .pth-back-ico{font-size:15px;line-height:1}
     @media (max-width:640px){.pth-back{padding:0 12px;min-height:40px;font-size:14px;gap:0}.pth-back-txt{display:none}}
+    /* PTH 站点集成：把「高级功能」从页脚下划线文字提升为顶栏实心描边按钮（不改动上游 styles.css / studio.js） */
+    #advanced-open.pth-adv-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+      border:1px solid #6d7656;border-radius:6px;background:#262b1e;color:var(--accent);
+      padding:7px 13px;font-size:13px;font-weight:600;line-height:1.2;letter-spacing:.02em;
+      text-decoration:none;white-space:nowrap;cursor:pointer;
+      transition:background .15s,border-color .15s,color .15s}
+    #advanced-open.pth-adv-btn:hover{background:#313825;border-color:var(--accent);color:#f0f5cf;text-decoration:none}
+    #advanced-open.pth-adv-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    #advanced-open.pth-adv-btn[aria-expanded=true]{background:#39442b;border-color:var(--accent);color:#f4f8dc}
+    #advanced-open.pth-adv-btn:after{content:none}
+    #advanced-open.pth-adv-btn .pth-adv-ico{width:14px;height:14px;flex:none}
+    @media (max-width:820px){
+      #advanced-open.pth-adv-btn{padding:6px 10px;font-size:12px;gap:5px}
+      #advanced-open.pth-adv-btn .pth-adv-ico{width:13px;height:13px}
+    }
+    /* 窄屏顶栏空间有限：收紧间距并收起分隔线与 GitHub 外链（关于弹窗内仍有仓库链接），给「高级功能」让位 */
+    @media (max-width:640px){
+      .header-actions{gap:10px}
+      #advanced-open.pth-adv-btn{padding:6px 9px;font-size:12px;gap:4px;min-height:32px}
+    }
+    @media (max-width:560px){
+      .header-actions{gap:8px}
+      .header-action-divider{display:none}
+      .github-link{display:none}
+    }
   </style>
   <script>
   /* ==========================================================================
@@ -358,6 +383,22 @@
     原项目 <a href="https://github.com/Lylighte/signal-replica" target="_blank" rel="noopener noreferrer">Lylighte/signal-replica</a>（MIT）·
     由 <a href="/">PTH</a> 接入站点
   </div>
+
+  <!-- PTH 站点集成：把「高级功能」从右栏页脚移到顶栏「模板」旁边 -->
+  <script>
+    (function () {
+      var btn = document.getElementById('advanced-open');
+      var templateBtn = document.getElementById('template-open');
+      if (!btn || !templateBtn || !btn.parentNode) return;
+      var label = (btn.textContent || '').trim() || '高级功能';
+      btn.classList.add('pth-adv-btn');
+      btn.innerHTML = '<svg class="pth-adv-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span></span>';
+      var span = btn.querySelector('span');
+      if (span) span.textContent = label;
+      // 只移动原节点、不改 id，studio.js 里对 #advanced-open 的事件绑定仍然有效
+      templateBtn.parentNode.insertBefore(btn, templateBtn.nextSibling);
+    })();
+  </script>
 
   <!-- PTH 站点集成：闸门通过后才加载演出引擎 -->
   <script type="module">
