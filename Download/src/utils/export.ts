@@ -4,15 +4,20 @@ import { FileInfo, Song } from '../types';
 import { Settings } from '../defaultSettings';
 import { sendAllAssetsDownloadNotification, sendChartDownloadNotification } from './api';
 import type { FailedFile } from '../worker/export.worker';
+import { EMPTY_EXPORT_PROGRESS, type ExportProgress } from './exportProgress';
 
 // Worker interface (matching the worker definition)
 interface WorkerResponse {
     type: 'progress' | 'bulkProgress' | 'complete' | 'error';
     progress?: number;
+    detail?: ExportProgress;
     currentFile?: string;
     action?: 'Downloading' | 'Zipping' | 'Waiting';
     songsLeft?: number;
     percent?: number;
+    speed?: number;
+    loaded?: number;
+    total?: number;
     blob?: Blob;
     fileName?: string;
     chartId?: string;
@@ -25,10 +30,20 @@ type ExportMessage =
     | { type: 'exportChart'; files: FileInfo[]; selectedSong: Song; selectedDifficulty: string | null; difficulties?: string[]; settings: Settings; githubToken?: string }
     | { type: 'exportBulkAssets'; songs: Song[]; delaySeconds: number; difficultyScope?: string[] | null; packaging?: 'per-difficulty' | 'raw'; settings?: Settings; githubToken?: string };
 
+export type BulkProgressHandler = (
+    currentFile: string,
+    action: 'Downloading' | 'Zipping' | 'Waiting',
+    songsLeft: number,
+    percent?: number,
+    speed?: number,
+    loaded?: number,
+    total?: number
+) => void;
+
 const runWorker = (
-    message: ExportMessage, 
-    onProgress?: (progress: number) => void,
-    onBulkProgress?: (currentFile: string, action: 'Downloading' | 'Zipping' | 'Waiting', songsLeft: number, percent?: number) => void,
+    message: ExportMessage,
+    onProgress?: (detail: ExportProgress) => void,
+    onBulkProgress?: BulkProgressHandler,
     signal?: AbortSignal
 ): Promise<{ blob: Blob, fileName: string, chartId?: string, failedFiles?: FailedFile[] }> => {
     return new Promise((resolve, reject) => {
@@ -50,12 +65,12 @@ const runWorker = (
         }
 
         worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-            const { type, progress, currentFile, action, songsLeft, percent, blob, fileName, chartId, failedFiles, error } = event.data;
+            const { type, progress, detail, currentFile, action, songsLeft, percent, speed, loaded, total, blob, fileName, chartId, failedFiles, error } = event.data;
 
-            if (type === 'progress' && progress !== undefined && onProgress) {
-                onProgress(progress);
+            if (type === 'progress' && onProgress) {
+                onProgress(detail ?? { ...EMPTY_EXPORT_PROGRESS, percent: progress ?? 0 });
             } else if (type === 'bulkProgress' && currentFile && action && songsLeft !== undefined && onBulkProgress) {
-                onBulkProgress(currentFile, action, songsLeft, percent);
+                onBulkProgress(currentFile, action, songsLeft, percent, speed, loaded, total);
             } else if (type === 'complete' && blob && fileName) {
                 if (signal) signal.removeEventListener('abort', onAbort);
                 resolve({ blob, fileName, chartId, failedFiles });
@@ -78,10 +93,10 @@ const runWorker = (
 };
 
 export const exportAllAssets = async (
-    files: FileInfo[], 
-    selectedSong: Song, 
+    files: FileInfo[],
+    selectedSong: Song,
     settings: Settings,
-    onProgress: (progress: number) => void
+    onProgress: (detail: ExportProgress) => void
 ) => {
     try {
         const { blob, fileName } = await runWorker({
@@ -107,7 +122,7 @@ export const exportChart = async (
     selectedSong: Song,
     selectedDifficulty: string | null,
     settings: Settings,
-    onProgress: (progress: number) => void,
+    onProgress: (detail: ExportProgress) => void,
     difficulties?: string[]
 ) => {
     try {
@@ -136,7 +151,7 @@ export const exportChart = async (
 export const exportBulkAssets = async (
     songs: Song[],
     delaySeconds: number,
-    onBulkProgress: (currentFile: string, action: 'Downloading' | 'Zipping' | 'Waiting', songsLeft: number, percent?: number) => void,
+    onBulkProgress: BulkProgressHandler,
     signal?: AbortSignal,
     fileNameOverride?: string,
     difficultyScope?: string[] | null,

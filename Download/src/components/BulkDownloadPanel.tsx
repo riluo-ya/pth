@@ -19,6 +19,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { exportBulkAssets } from '../utils/export';
 import type { FailedFile } from '../worker/export.worker';
 import { NoticeDialog, ConfirmDialog, Button, ErrorBody } from './ui/Dialog';
+import { formatBytes, formatSpeed } from '../utils/exportProgress';
 
 /** 自绘确认框的待确认内容 */
 interface ConfirmState {
@@ -144,6 +145,9 @@ export const BulkDownloadPanel: React.FC<BulkDownloadPanelProps> = ({ songs, isL
         percent: number;
         batch: number;
         batches: number;
+        speed: number;
+        loaded: number;
+        total: number;
     } | null>(null);
     const [result, setResult] = useState<{ failed: FailedFile[]; cancelled: boolean } | null>(null);
     const abortRef = useRef<AbortController | null>(null);
@@ -293,7 +297,7 @@ export const BulkDownloadPanel: React.FC<BulkDownloadPanelProps> = ({ songs, isL
                 const failed = await exportBulkAssets(
                     chunk,
                     delaySec,
-                    (currentFile, action, songsLeft, percent) =>
+                    (currentFile, action, songsLeft, percent, speed, loaded, total) =>
                         setProgress({
                             currentFile,
                             action,
@@ -301,6 +305,9 @@ export const BulkDownloadPanel: React.FC<BulkDownloadPanelProps> = ({ songs, isL
                             percent: percent || 0,
                             batch: i + 1,
                             batches: targets.length,
+                            speed: speed || 0,
+                            loaded: loaded || 0,
+                            total: total || 0,
                         }),
                     ctrl.signal,
                     name,
@@ -839,13 +846,25 @@ export const BulkDownloadPanel: React.FC<BulkDownloadPanelProps> = ({ songs, isL
                                 </span>
                                 <span className="text-slate-500">剩余 {progress.songsLeft} 首</span>
                             </div>
-                            <div className="text-[11px] text-slate-500 truncate" title={progress.currentFile}>
-                                {progress.currentFile}
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                <span className="truncate" title={progress.currentFile}>
+                                    {progress.currentFile}
+                                </span>
+                                <span className="font-mono text-brand-cyan flex-none tabular-nums">
+                                    {progress.action === 'Downloading' ? formatSpeed(progress.speed) : ''}
+                                    {progress.loaded > 0 && (
+                                        <span className="ml-2 text-slate-400">
+                                            {progress.total > 0
+                                                ? `${formatBytes(progress.loaded)} / ${formatBytes(progress.total)}`
+                                                : formatBytes(progress.loaded)}
+                                        </span>
+                                    )}
+                                </span>
                             </div>
                             {progress.percent > 0 && (
-                                <div className="mt-1.5 h-1 rounded bg-slate-700 overflow-hidden">
+                                <div className="mt-1.5 h-1.5 rounded bg-slate-700 overflow-hidden">
                                     <div
-                                        className="h-full bg-brand-purple transition-all duration-150"
+                                        className="h-full bg-gradient-to-r from-brand-cyan to-brand-purple transition-all duration-150"
                                         style={{ width: `${progress.percent.toFixed(0)}%` }}
                                     />
                                 </div>

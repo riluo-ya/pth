@@ -4,6 +4,7 @@ import { Settings } from '../defaultSettings';
 import { ghRaw } from '../utils/sources';
 import { OfficialChart, officialToRpe } from '../utils/chartConverter';
 import { resourceFetch, setGithubToken } from '../utils/githubAuth';
+import type { ExportProgress } from '../utils/exportProgress';
 
 // Define message types for type safety
 export type ExportMessage =
@@ -12,8 +13,8 @@ export type ExportMessage =
     | { type: 'exportBulkAssets'; songs: Song[]; delaySeconds: number; difficultyScope?: string[] | null; packaging?: 'per-difficulty' | 'raw'; settings?: Settings; githubToken?: string };
 
 export type WorkerResponse =
-    | { type: 'progress'; progress: number }
-    | { type: 'bulkProgress'; currentFile: string; action: 'Downloading' | 'Zipping' | 'Waiting'; songsLeft: number; percent?: number }
+    | { type: 'progress'; progress: number; detail: ExportProgress }
+    | { type: 'bulkProgress'; currentFile: string; action: 'Downloading' | 'Zipping' | 'Waiting'; songsLeft: number; percent?: number; speed?: number; loaded?: number; total?: number }
     | { type: 'complete'; blob: Blob; fileName: string; chartId?: string; failedFiles?: FailedFile[] }
     | { type: 'error'; error: string };
 
@@ -90,6 +91,186 @@ const DEFAULT_SETTINGS: Settings = {
     shareCardNoteCounts: false,
 };
 
+// ================= 流式下载与速度统计 =================
+
+/** 最近 1.2 秒滑动窗口内的字节速率，避免瞬时抖动 */
+class SpeedMeter {
+    private samples: { time: number; bytes: number }[] = [];
+    private smoothed = 0;
+    private readonly windowMs = 1200;
+
+    add(bytes: number) {
+        if (bytes <= 0) return;
+        const now = performance.now();
+        this.samples.push({ time: now, bytes });
+        this.prune(now);
+    }
+
+    speed(): number {
+        const now = performance.now();
+        this.prune(now);
+        if (this.samples.length === 0 || now - this.samples[0].time < 120) {
+            return this.smoothed;
+        }
+        const total = this.samples.reduce((sum, s) => sum + s.bytes, 0);
+        const elapsed = (now - this.samples[0].time) / 1000;
+        const instant = elapsed > 0 ? total / elapsed : 0;
+        this.smoothed = this.smoothed > 0 ? this.smoothed * 0.35 + instant * 0.65 : instant;
+        return this.smoothed;
+    }
+
+    private prune(now: number) {
+        const cutoff = now - this.windowMs;
+        while (this.samples.length > 0 && this.samples[0].time < cutoff) {
+            this.samples.shift();
+        }
+    }
+}
+
+/** 以 ReadableStream 逐块读取响应，实时回报本次读取的字节数与响应声明的总长度 */
+async function fetchBlobWithProgress(
+    url: string,
+    onBytes?: (delta: number, contentLength: number) => void
+): Promise<Blob> {
+    const res = await resourceFetch(url, { referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.statusText}`);
+
+    const contentLength = Math.max(0, Number(res.headers.get('content-length')) || 0);
+    const reader = res.body?.getReader();
+    if (!reader) {
+        const blob = await res.blob();
+        onBytes?.(blob.size, contentLength || blob.size);
+        return blob;
+    }
+
+    const chunks: Uint8Array[] = [];
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+                chunks.push(value);
+                onBytes?.(value.byteLength, contentLength);
+            }
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    return new Blob(chunks as BlobPart[], { type: res.headers.get('content-type') || '' });
+}
+
+/** 合并节流上报与速度计算，避免高频 postMessage 拖慢主线程 */
+class ProgressReporter {
+    private meter = new SpeedMeter();
+    private lastSent = 0;
+    private readonly intervalMs = 70;
+
+    constructor(private emit: (detail: ExportProgress) => void) {}
+
+    bytes(delta: number) {
+        this.meter.add(delta);
+    }
+
+    get speed() {
+        return this.meter.speed();
+    }
+
+    send(detail: Omit<ExportProgress, 'speed'>, force = false) {
+        const now = performance.now();
+        if (!force && now - this.lastSent < this.intervalMs) return;
+        this.lastSent = now;
+        this.emit({
+            ...detail,
+            speed: detail.phase === 'downloading' ? this.meter.speed() : 0,
+        });
+    }
+}
+
+function emitProgress(detail: ExportProgress) {
+    ctx.postMessage({
+        type: 'progress',
+        progress: Math.round(detail.percent),
+        detail,
+    });
+}
+
+/**
+ * 跟踪一组文件的并发下载：按文件完成度与 Content-Length 折算进度，
+ * 即使上游不返回 Content-Length（GitHub contents API 常见）也能随文件完成平滑推进。
+ */
+interface ByteStats {
+    loaded: number;
+    total: number;
+}
+
+class DownloadBatch {
+    private loaded: number[];
+    private totals: number[];
+    private completed: boolean[];
+    private doneCount = 0;
+    private ownStats: ByteStats = { loaded: 0, total: 0 };
+
+    constructor(
+        private count: number,
+        private reporter: ProgressReporter,
+        private basePercent: number,
+        private spanPercent: number,
+        private label = '个文件',
+        /** 跨阶段共享累计流量，避免全难度导出时字节数回退 */
+        private sharedStats?: ByteStats,
+        private stepOverride?: string
+    ) {
+        this.loaded = new Array(count).fill(0);
+        this.totals = new Array(count).fill(0);
+        this.completed = new Array(count).fill(false);
+    }
+
+    private get stats(): ByteStats {
+        return this.sharedStats ?? this.ownStats;
+    }
+
+    get loadedBytes() {
+        return this.stats.loaded;
+    }
+
+    get totalBytes() {
+        return this.stats.total;
+    }
+
+    download(index: number, url: string, name: string): Promise<Blob> {
+        return fetchBlobWithProgress(url, (delta, contentLength) => {
+            this.loaded[index] += delta;
+            this.stats.loaded += delta;
+            if (contentLength > 0 && !this.totals[index]) {
+                this.totals[index] = contentLength;
+                this.stats.total += contentLength;
+            }
+            this.reporter.bytes(delta);
+            this.report(name, index);
+        }).then(blob => {
+            this.completed[index] = true;
+            this.doneCount++;
+            this.report(name, index, true);
+            return blob;
+        });
+    }
+
+    report(name: string, index: number, force = false) {
+        const fraction = this.loaded.reduce((sum, bytes, i) => {
+            if (this.completed[i]) return sum + 1;
+            return sum + (this.totals[i] ? Math.min(0.99, bytes / this.totals[i]) : 0);
+        }, 0) / Math.max(1, this.count);
+        this.reporter.send({
+            phase: 'downloading',
+            percent: this.basePercent + fraction * this.spanPercent,
+            loaded: this.loadedBytes,
+            total: this.totalBytes,
+            currentFile: name,
+            step: this.stepOverride ?? `${Math.min(this.doneCount, this.count)} / ${this.count} ${this.label}`,
+        }, force);
+    }
+}
+
 /**
  * 判断某难度是否真实存在。
  * difficulty.tsv 里缺列、空串、—、-、?、∅ 都算「没有」；0 也不算有效定数。
@@ -123,18 +304,20 @@ function resolveDifficulties(song: Song, scope: string[] | null): string[] {
 }
 
 const handleExportAllAssets = async (files: FileInfo[], selectedSong: Song) => {
+    const reporter = new ProgressReporter(emitProgress);
     const zip = new JSZip();
     const chartsFolder = zip.folder('charts');
     if (!chartsFolder) throw new Error("Could not create 'charts' folder in zip.");
 
-    const filePromises = files.map(file =>
-        resourceFetch(file.url, { referrerPolicy: 'no-referrer' }).then(res => {
-            if (!res.ok) throw new Error(`Failed to fetch ${file.url}: ${res.statusText}`);
-            return res.blob();
-        })
-    );
+    const batch = new DownloadBatch(files.length, reporter, 0, 75);
+    reporter.send({
+        phase: 'preparing', percent: 0, loaded: 0, total: 0,
+        currentFile: '正在准备资源…', step: `0 / ${files.length} 个文件`,
+    }, true);
 
-    const blobs = await Promise.all(filePromises);
+    const blobs = await Promise.all(files.map((file, index) =>
+        batch.download(index, file.url, file.name || file.type)
+    ));
 
     blobs.forEach((blob, index) => {
         const fileInfo = files[index];
@@ -148,7 +331,13 @@ const handleExportAllAssets = async (files: FileInfo[], selectedSong: Song) => {
     });
 
     const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
-        ctx.postMessage({ type: 'progress', progress: metadata.percent });
+        reporter.send({
+            phase: 'zipping',
+            percent: 75 + metadata.percent * 0.25,
+            loaded: batch.loadedBytes,
+            total: batch.totalBytes,
+            currentFile: '正在打包全部资源…',
+        }, true);
     });
 
     const safeSongName = selectedSong.name.replace(/\s/g, '_').replace(/[<>:"/\\|?*]/g, '');
@@ -157,45 +346,14 @@ const handleExportAllAssets = async (files: FileInfo[], selectedSong: Song) => {
     ctx.postMessage({ type: 'complete', blob: zipBlob, fileName });
 };
 
-/** 单个难度打成 .pez / .zip 的内容，返回 blob 与文件名 */
-async function buildOneChartZip(
-    files: FileInfo[],
-    selectedSong: Song,
-    selectedDifficulty: string,
-    settings: Settings
-): Promise<{ blob: Blob; fileName: string; chartId: string }> {
-    const chartFile = files.find(f => f.type === `Chart (${selectedDifficulty})`);
-
-    // Select Illustration based on settings
-    let illustrationFile: FileInfo | undefined;
-
+/** 按设置挑选曲绘文件，与单难度/批量导出共用 */
+function pickIllustration(files: FileInfo[], settings: Settings): FileInfo | undefined {
     if (settings.exportIllustrationType === 'blur') {
-        illustrationFile = files.find(f => f.type === 'Illustration (Blur)');
+        const blur = files.find(f => f.type === 'Illustration (Blur)');
+        if (blur) return blur;
     }
-
-    // Fallback to Full Size if blur isn't selected or not found
-    if (!illustrationFile) {
-        illustrationFile = files.find(f => f.type === 'Illustration');
-    }
-
-    // Final fallback to any illustration type (e.g. Low-Res)
-    if (!illustrationFile) {
-        illustrationFile = files.find(f => f.type.startsWith('Illustration'));
-    }
-
-    const audioFile = files.find(f => f.type === 'Audio');
-
-    if (!chartFile || !illustrationFile || !audioFile) {
-        throw new Error('Could not find all required files (chart, illustration, audio) for export.');
-    }
-
-    const [chartBlob, illustrationBlob, audioBlob] = await Promise.all([
-        resourceFetch(chartFile.url).then(res => res.blob()),
-        resourceFetch(illustrationFile.url).then(res => res.blob()),
-        resourceFetch(audioFile.url).then(res => res.blob()),
-    ]);
-
-    return composeChartZip(selectedSong, selectedDifficulty, chartBlob, illustrationBlob, audioBlob, settings);
+    return files.find(f => f.type === 'Illustration')
+        || files.find(f => f.type.startsWith('Illustration'));
 }
 
 /**
@@ -209,7 +367,8 @@ async function composeChartZip(
     chartBlob: Blob,
     illustrationBlob: Blob,
     audioBlob: Blob,
-    settings: Settings
+    settings: Settings,
+    onZipProgress?: (percent: number) => void
 ): Promise<{ blob: Blob; fileName: string; chartId: string }> {
     const chartId = Math.floor(1000000000000000 + Math.random() * 9000000000000000).toString();
     const charter = selectedSong.charters[selectedDifficulty as keyof typeof selectedSong.charters] || 'Pigeon Games';
@@ -301,7 +460,9 @@ chartUpdated: null`;
         zip.file("info.yml", ymlContent);
     }
 
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
+        onZipProgress?.(metadata.percent);
+    });
     const fileExtension = chartExt(settings);
     const safeSongName = selectedSong.name.replace(/\s/g, '_').replace(/[<>:"/\\|?*]/g, '');
     const fileName = `${safeSongName}_${selectedDifficulty}.${fileExtension}`;
@@ -319,6 +480,7 @@ function chartExt(settings: Settings): string {
  * - selectedDifficulty 有值 → 导出那一个难度（原来的行为）
  * - 为 null → 导出这首歌的全部难度，每个难度一个 .pez / .zip，
  *   再统一塞进一个压缩包里，解压后逐个导入即可
+ * 曲绘与音频在全难度模式下只下载一次并复用，进度与速度按阶段实时上报。
  */
 const handleExportChart = async (
     files: FileInfo[],
@@ -327,11 +489,42 @@ const handleExportChart = async (
     settings: Settings,
     difficulties?: string[]
 ) => {
+    const reporter = new ProgressReporter(emitProgress);
+    const illuFile = pickIllustration(files, settings);
+    const audioFile = files.find(f => f.type === 'Audio');
     const safeSongName = selectedSong.name.replace(/\s/g, '_').replace(/[<>:"/\\|?*]/g, '');
 
     // 指定难度：走单文件导出
     if (selectedDifficulty) {
-        const { blob, fileName, chartId } = await buildOneChartZip(files, selectedSong, selectedDifficulty, settings);
+        const chartFile = files.find(f => f.type === `Chart (${selectedDifficulty})`);
+        if (!chartFile || !illuFile || !audioFile) {
+            throw new Error('Could not find all required files (chart, illustration, audio) for export.');
+        }
+        const tasks = [
+            { url: chartFile.url, label: `谱面 ${selectedDifficulty}` },
+            { url: illuFile.url, label: '曲绘' },
+            { url: audioFile.url, label: '音频' },
+        ];
+        const batch = new DownloadBatch(tasks.length, reporter, 0, 75);
+        reporter.send({
+            phase: 'preparing', percent: 0, loaded: 0, total: 0,
+            currentFile: `正在准备 [${selectedDifficulty}] 资源…`,
+            step: `0 / ${tasks.length} 个文件`,
+        }, true);
+        const [chartBlob, illustrationBlob, audioBlob] = await Promise.all(
+            tasks.map((t, i) => batch.download(i, t.url, t.label))
+        );
+        const { blob, fileName, chartId } = await composeChartZip(
+            selectedSong, selectedDifficulty, chartBlob, illustrationBlob, audioBlob, settings,
+            (zipPercent) => reporter.send({
+                phase: 'zipping',
+                percent: 75 + zipPercent * 0.25,
+                loaded: batch.loadedBytes,
+                total: batch.totalBytes,
+                currentFile: `正在打包 [${selectedDifficulty}] …`,
+                step: `${selectedDifficulty} Lv.${Math.floor(parseFloat(selectedSong.difficulties?.[selectedDifficulty as keyof NonNullable<Song['difficulties']>] || '0'))}`,
+            }, true)
+        );
         ctx.postMessage({ type: 'complete', blob, fileName, chartId });
         return;
     }
@@ -345,17 +538,55 @@ const handleExportChart = async (
         throw new Error('该曲目没有任何可用难度。');
     }
 
+    reporter.send({
+        phase: 'preparing', percent: 0, loaded: 0, total: 0,
+        currentFile: '正在准备共享资源…',
+        step: `0 / ${targets.length} 个难度`,
+    }, true);
+
+    // 共享资源（曲绘 + 音频）只下载一次。GitHub contents API 不返回 Content-Length，
+    // 因此 0~15% 按两个文件完成度推进。
+    const stats: ByteStats = { loaded: 0, total: 0 };
+    const shared: { illustration?: Blob; audio?: Blob } = {};
+    const sharedTasks: { key: 'illustration' | 'audio'; url: string; label: string }[] = [];
+    if (illuFile) sharedTasks.push({ key: 'illustration', url: illuFile.url, label: '曲绘' });
+    if (audioFile) sharedTasks.push({ key: 'audio', url: audioFile.url, label: '音频' });
+    if (sharedTasks.length > 0) {
+        const sharedBatch = new DownloadBatch(sharedTasks.length, reporter, 0, 15, '个共享文件', stats);
+        await Promise.all(sharedTasks.map((t, i) =>
+            sharedBatch.download(i, t.url, t.label).then(blob => { shared[t.key] = blob; }).catch(() => {})
+        ));
+    }
+
     const outer = new JSZip();
     const produced: string[] = [];
+    const perDiffSpan = 75 / targets.length;
 
     for (let i = 0; i < targets.length; i++) {
         const diff = targets[i];
-        ctx.postMessage({
-            type: 'progress',
-            progress: Math.round((i / targets.length) * 80)
-        });
+        const diffBase = 15 + i * perDiffSpan;
+        const chartFile = files.find(f => f.type === `Chart (${diff})`);
+        if (!chartFile || !shared.illustration || !shared.audio) {
+            console.warn(`[exportChart] 难度 ${diff} 缺少必要资源，跳过。`);
+            continue;
+        }
         try {
-            const { blob, fileName } = await buildOneChartZip(files, selectedSong, diff, settings);
+            const chartBatch = new DownloadBatch(
+                1, reporter, diffBase, perDiffSpan * 0.6, '个难度', stats,
+                `${i + 1} / ${targets.length} 个难度`
+            );
+            const chartBlob = await chartBatch.download(0, chartFile.url, `谱面 ${diff}`);
+            const { blob, fileName } = await composeChartZip(
+                selectedSong, diff, chartBlob, shared.illustration, shared.audio, settings,
+                (zipPercent) => reporter.send({
+                    phase: 'zipping',
+                    percent: diffBase + perDiffSpan * (0.6 + zipPercent * 0.004),
+                    loaded: chartBatch.loadedBytes,
+                    total: chartBatch.totalBytes,
+                    currentFile: `正在打包 [${diff}] …`,
+                    step: `${i + 1} / ${targets.length} 个难度`,
+                }, true)
+            );
             outer.file(fileName, blob);
             produced.push(diff);
         } catch (e) {
@@ -369,8 +600,15 @@ const handleExportChart = async (
     }
 
     const blob = await outer.generateAsync({ type: 'blob' }, (metadata) => {
-        // 压缩阶段占总进度的后 20%
-        ctx.postMessage({ type: 'progress', progress: 80 + Math.round(metadata.percent * 0.2) });
+        // 压缩阶段占总进度的后 10%
+        reporter.send({
+            phase: 'zipping',
+            percent: 90 + metadata.percent * 0.1,
+            loaded: stats.loaded,
+            total: stats.total,
+            currentFile: '正在打包全部难度…',
+            step: `${produced.length} / ${targets.length} 个难度`,
+        }, true);
     });
 
     ctx.postMessage({
@@ -405,21 +643,41 @@ const handleExportBulkAssets = async (
 ) => {
     const zip = new JSZip();
     const failedFiles: FailedFile[] = [];
+    const meter = new SpeedMeter();
+    let loadedBytes = 0;
+    let totalBytes = 0;
 
-    const report = (msg: string, action: 'Downloading' | 'Waiting' | 'Zipping', left: number) => {
-        ctx.postMessage({ type: 'bulkProgress', currentFile: msg, action, songsLeft: left });
+    let lastReport = 0;
+    const report = (msg: string, action: 'Downloading' | 'Waiting' | 'Zipping', left: number, force = false) => {
+        if (action === 'Downloading' && !force) {
+            const now = performance.now();
+            if (now - lastReport < 70) return;
+            lastReport = now;
+        }
+        ctx.postMessage({
+            type: 'bulkProgress',
+            currentFile: msg,
+            action,
+            songsLeft: left,
+            speed: action === 'Downloading' ? meter.speed() : 0,
+            loaded: loadedBytes,
+            total: totalBytes,
+        });
     };
 
     /** 下载一个文件，失败记进 failedFiles 并返回 null */
     const tryFetch = async (url: string, song: Song, label: string): Promise<Blob | null> => {
         try {
-            const res = await resourceFetch(url, { referrerPolicy: 'no-referrer' });
-            if (res.ok) return await res.blob();
-            failedFiles.push({ songId: song.id, songName: song.name, fileType: label, url });
+            return await fetchBlobWithProgress(url, (delta, contentLength) => {
+                loadedBytes += delta;
+                if (contentLength > 0) totalBytes += contentLength;
+                meter.add(delta);
+                report(`${song.name} - ${label}`, 'Downloading', 0);
+            });
         } catch {
             failedFiles.push({ songId: song.id, songName: song.name, fileType: label, url });
+            return null;
         }
-        return null;
     };
 
     for (let i = 0; i < songs.length; i++) {
@@ -435,11 +693,11 @@ const handleExportBulkAssets = async (
         const difficulties = resolveDifficulties(song, difficultyScope);
 
         // ---- 共享资源：每首歌只下一次 ----
-        report(`${song.name} - 曲绘`, 'Downloading', left);
+        report(`${song.name} - 曲绘`, 'Downloading', left, true);
         const illusUrl = ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustration/${songId}.png`);
         const illustration = await tryFetch(illusUrl, song, 'Illustration');
 
-        report(`${song.name} - 音频`, 'Downloading', left);
+        report(`${song.name} - 音频`, 'Downloading', left, true);
         const audioUrl = ghRaw(`7aGiven/Phigros_Resource/refs/heads/music/${songId}.ogg`);
         const audio = await tryFetch(audioUrl, song, 'Audio');
 
@@ -448,14 +706,14 @@ const handleExportBulkAssets = async (
             if (illustration) folder.file('illustration.png', illustration);
             if (audio) folder.file('music.ogg', audio);
 
-            report(`${song.name} - 曲绘（低清）`, 'Downloading', left);
+            report(`${song.name} - 曲绘（低清）`, 'Downloading', left, true);
             const low = await tryFetch(
                 ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustrationLowRes/${songId}.png`),
                 song, 'Illustration (Low-Res)'
             );
             if (low) folder.file('illustration_low.png', low);
 
-            report(`${song.name} - 曲绘（模糊）`, 'Downloading', left);
+            report(`${song.name} - 曲绘（模糊）`, 'Downloading', left, true);
             const blur = await tryFetch(
                 ghRaw(`7aGiven/Phigros_Resource/refs/heads/illustrationBlur/${songId}.png`),
                 song, 'Illustration (Blur)'
@@ -464,7 +722,7 @@ const handleExportBulkAssets = async (
 
             const chartsFolder = folder.folder('charts');
             for (const diff of difficulties) {
-                report(`${song.name} - Chart (${diff})`, 'Downloading', left);
+                report(`${song.name} - Chart (${diff})`, 'Downloading', left, true);
                 const url = ghRaw(`7aGiven/Phigros_Resource/refs/heads/chart/${songId}.0/${diff}.json`);
                 const blob = await tryFetch(url, song, `Chart (${diff})`);
                 if (blob && chartsFolder) chartsFolder.file(`${diff}.json`, blob);
@@ -474,7 +732,7 @@ const handleExportBulkAssets = async (
             // 曲绘/音频必须齐全才打得成包，缺了就退化为只放谱面 JSON
             if (illustration && audio) {
                 for (const diff of difficulties) {
-                    report(`${song.name} - Chart (${diff})`, 'Downloading', left);
+                    report(`${song.name} - Chart (${diff})`, 'Downloading', left, true);
                     const url = ghRaw(`7aGiven/Phigros_Resource/refs/heads/chart/${songId}.0/${diff}.json`);
                     const chart = await tryFetch(url, song, `Chart (${diff})`);
                     if (!chart) continue;
@@ -493,7 +751,7 @@ const handleExportBulkAssets = async (
                 // 资源不全：把能拿到的谱面单独放出来，不至于整首消失
                 const chartsFolder = folder.folder('charts');
                 for (const diff of difficulties) {
-                    report(`${song.name} - Chart (${diff})`, 'Downloading', left);
+                    report(`${song.name} - Chart (${diff})`, 'Downloading', left, true);
                     const url = ghRaw(`7aGiven/Phigros_Resource/refs/heads/chart/${songId}.0/${diff}.json`);
                     const blob = await tryFetch(url, song, `Chart (${diff})`);
                     if (blob && chartsFolder) chartsFolder.file(`${diff}.json`, blob);
@@ -503,12 +761,12 @@ const handleExportBulkAssets = async (
 
         // Apply delay between songs (except for the last song)
         if (i < songs.length - 1 && delaySeconds > 0) {
-            report(`距离下一首歌曲还有 ${delaySeconds} 秒...`, 'Waiting', songs.length - i - 1);
+            report(`距离下一首歌曲还有 ${delaySeconds} 秒...`, 'Waiting', songs.length - i - 1, true);
             await new Promise(resolve => setTimeout(resolve, delaySeconds * 1000));
         }
     }
 
-    report('所有文件已下载', 'Zipping', 0);
+    report('所有文件已下载', 'Zipping', 0, true);
 
     const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
         ctx.postMessage({
@@ -516,10 +774,12 @@ const handleExportBulkAssets = async (
             currentFile: '正在压缩...',
             action: 'Zipping',
             songsLeft: 0,
-            percent: metadata.percent
+            percent: metadata.percent,
+            speed: 0,
+            loaded: loadedBytes,
+            total: totalBytes,
         });
     });
 
     ctx.postMessage({ type: 'complete', blob: zipBlob, fileName: 'Phigros_All_Assets.zip', failedFiles });
 };
-

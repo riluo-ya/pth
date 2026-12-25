@@ -31,6 +31,7 @@ import { getPatchedChart, PatchedChartEntry } from './patchedCharts';
 import { useMediaSession } from './hooks/useMediaSession';
 import { registerSongAliasesConsoleHelper } from './utils/songAliasesExport';
 import { useResourceError } from './contexts/ResourceErrorContext';
+import { EMPTY_EXPORT_PROGRESS, type ExportState } from './utils/exportProgress';
 
 // 与上游一致：首次导出前只提示一次「下载之后」的说明
 const INSTRUCTION_SHOWN_KEY = 'phigrosDownloader_instructionShown';
@@ -50,7 +51,7 @@ const App: React.FC = () => {
     const [files, setFiles] = useState<FileInfo[]>([]);
     const [availableDifficulties, setAvailableDifficulties] = useState<string[]>([]);
     const [selectedDifficulty, setSelectedDifficulty] = useState<string | null>(null);
-    const [exportState, setExportState] = useState<{ type: 'phira' | 'chart' | null; progress: number }>({ type: null, progress: 0 });
+    const [exportState, setExportState] = useState<ExportState>({ type: null, progress: 0, detail: EMPTY_EXPORT_PROGRESS });
     const [blacklistWarning, setBlacklistWarning] = useState<(BlacklistEntry & { exportType: 'phira' | 'chart' }) | null>(null);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isFaqOpen, setIsFaqOpen] = useState(false);
@@ -290,10 +291,10 @@ const App: React.FC = () => {
     const executeAllAssetsExport = async () => {
         if (!selectedSong || files.length === 0 || exportState.type) return;
 
-        setExportState({ type: 'phira', progress: 0 });
+        setExportState({ type: 'phira', progress: 0, detail: EMPTY_EXPORT_PROGRESS });
         try {
-            await exportAllAssets(files, selectedSong, settings, (progress) => {
-                setExportState(prev => ({ ...prev, progress }));
+            await exportAllAssets(files, selectedSong, settings, (detail) => {
+                setExportState(prev => ({ ...prev, progress: detail.percent, detail }));
             });
         } catch (error) {
             console.error("Failed to export all assets: ", error);
@@ -303,7 +304,7 @@ const App: React.FC = () => {
                 detail: error instanceof Error ? (error.stack || error.message) : String(error),
             });
         } finally {
-            setExportState({ type: null, progress: 0 });
+            setExportState({ type: null, progress: 0, detail: EMPTY_EXPORT_PROGRESS });
         }
     };
 
@@ -315,15 +316,15 @@ const App: React.FC = () => {
     const executeChartExport = async () => {
         if (!selectedSong || exportState.type) return;
 
-        setExportState({ type: 'chart', progress: 0 });
+        setExportState({ type: 'chart', progress: 0, detail: EMPTY_EXPORT_PROGRESS });
         try {
             await exportChart(
                 files,
                 selectedSong,
                 selectedDifficulty,          // null = 导出全部难度
                 settings,
-                (progress) => {
-                    setExportState(prev => ({ ...prev, progress }));
+                (detail) => {
+                    setExportState(prev => ({ ...prev, progress: detail.percent, detail }));
                 },
                 availableDifficulties.length > 0 ? availableDifficulties : undefined
             );
@@ -335,7 +336,7 @@ const App: React.FC = () => {
                 detail: error instanceof Error ? (error.stack || error.message) : String(error),
             });
         } finally {
-            setExportState({ type: null, progress: 0 });
+            setExportState({ type: null, progress: 0, detail: EMPTY_EXPORT_PROGRESS });
         }
     };
 
@@ -401,11 +402,22 @@ const App: React.FC = () => {
     };
 
     const downloadPatched = async (patched: PatchedChartEntry, song: Song) => {
-        setExportState({ type: 'chart', progress: 0 });
+        setExportState({
+            type: 'chart', progress: 0,
+            detail: { ...EMPTY_EXPORT_PROGRESS, phase: 'preparing', currentFile: '正在连接修复版谱面…' },
+        });
         try {
             const response = await resourceFetch(patched.url);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            setExportState({
+                type: 'chart', progress: 45,
+                detail: { ...EMPTY_EXPORT_PROGRESS, phase: 'downloading', percent: 45, currentFile: patched.fileName },
+            });
             const blob = await response.blob();
+            setExportState({
+                type: 'chart', progress: 90,
+                detail: { ...EMPTY_EXPORT_PROGRESS, phase: 'downloading', percent: 90, currentFile: '正在保存文件…' },
+            });
             FileSaver.saveAs(blob, patched.fileName);
             // 沿用 PTH 的统计开关：关闭后一条通知都不发
             if (!settings.disableDiscordNotifications) {
@@ -420,7 +432,7 @@ const App: React.FC = () => {
                 error instanceof Error ? error.message : undefined
             );
         } finally {
-            setExportState({ type: null, progress: 0 });
+            setExportState({ type: null, progress: 0, detail: EMPTY_EXPORT_PROGRESS });
         }
     };
 

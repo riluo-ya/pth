@@ -4,6 +4,7 @@ import { MobileLibrary } from './MobileLibrary';
 import { MobileSongView } from './MobileSongView';
 import { BottomSheet } from './BottomSheet';
 import { SongFilter } from '../../hooks/useSongFilter';
+import type { ExportState } from '../../utils/exportProgress';
 
 // 推入歌曲页时打的 history 标记，让系统返回手势能回到列表
 const HISTORY_KEY = 'pcdSongView';
@@ -37,7 +38,7 @@ interface MobileLayoutProps {
     selectedDifficulty: string | null;
     onSelectDifficulty: (difficulty: string | null) => void;
     onFilesFound: (files: FileInfo[]) => void;
-    exportState: { type: 'phira' | 'chart' | null; progress: number };
+    exportState: ExportState;
     onExportChart: () => void;
     onExportAllAssets: () => void;
     onShareCard: () => void;

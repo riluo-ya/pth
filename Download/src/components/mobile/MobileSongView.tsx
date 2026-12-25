@@ -6,6 +6,8 @@ import { AudioPlayerControl } from '../AudioPlayerControl';
 import { ArrowDownTrayIcon, ChevronDownIcon } from '../Icons';
 import { DifficultySelector } from '../DifficultySelector';
 import { useSettings } from '../../contexts/SettingsContext';
+import { ExportProgressPanel } from '../ExportProgressPanel';
+import type { ExportState } from '../../utils/exportProgress';
 
 interface MobileSongViewProps {
     open: boolean;
@@ -20,7 +22,7 @@ interface MobileSongViewProps {
     selectedDifficulty: string | null;
     onSelectDifficulty: (difficulty: string) => void;
     onFilesFound: (files: FileInfo[]) => void;
-    exportState: { type: 'phira' | 'chart' | null; progress: number };
+    exportState: ExportState;
     onExportChart: () => void;
     onExportAllAssets: () => void;
     onShareCard: () => void;
@@ -83,7 +85,7 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
 
     // 按钮文案沿用桌面端：没选难度就是「导出全部难度」
     const exportLabel = exportState.type === 'chart'
-        ? '导出中…'
+        ? `导出中 ${Math.round(exportState.progress)}%`
         : selectedDifficulty
             ? `导出 [${selectedDifficulty}]`
             : '导出全部难度';
@@ -107,7 +109,7 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
             <div
                 ref={scrollRef}
                 onScroll={e => setScrollTop(e.currentTarget.scrollTop)}
-                className="absolute inset-0 overflow-y-auto thin-scroll px-5 pt-[176px] pb-[130px]"
+                className={`absolute inset-0 overflow-y-auto thin-scroll px-5 pt-[176px] ${isExporting ? 'pb-[230px]' : 'pb-[130px]'}`}
             >
                 {song && (
                     <div className="flex flex-col gap-5">
@@ -217,7 +219,9 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
             </button>
 
             {/* 拇指可及的导出栏 */}
-            <div className="absolute inset-x-0 bottom-0 flex gap-2.5 px-4 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] bg-[linear-gradient(to_top,#090b10_62%,rgba(9,11,16,0))]">
+            <div className={`absolute inset-x-0 bottom-0 flex flex-col gap-2.5 px-4 pb-[calc(16px+env(safe-area-inset-bottom))] bg-[linear-gradient(to_top,#090b10_88%,rgba(9,11,16,0))] ${isExporting ? 'pt-3' : 'pt-6'}`}>
+                {isExporting && <ExportProgressPanel detail={exportState.detail} compact />}
+                <div className="flex gap-2.5">
                 <button
                     type="button"
                     onClick={onExportChart}
@@ -256,6 +260,7 @@ export const MobileSongView: React.FC<MobileSongViewProps> = ({
                     <span className="text-[10px] leading-none text-slate-400">全部资源</span>
                     {exportState.type === 'phira' && <ProgressBar progress={exportState.progress} className="bg-[#22d3ee]/75" />}
                 </button>
+                </div>
             </div>
         </div>
     );

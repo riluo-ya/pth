@@ -6,11 +6,8 @@ import { FileTable } from './FileTable';
 import { AudioPlayerControl } from './AudioPlayerControl';
 import { ArrowDownTrayIcon, ChevronDownIcon, PhotoIcon } from './Icons';
 import { useSettings } from '../contexts/SettingsContext';
-
-export interface ExportState {
-    type: 'phira' | 'chart' | null;
-    progress: number;
-}
+import { ExportProgressPanel } from './ExportProgressPanel';
+import type { ExportState } from '../utils/exportProgress';
 
 interface SongWorkspaceProps {
     song: Song | null;
@@ -175,6 +172,8 @@ export const SongWorkspace: React.FC<SongWorkspaceProps> = ({
                                 <p className="text-sm text-slate-500">没有找到这首曲子的谱面。</p>
                             )}
 
+                            {isExporting && <ExportProgressPanel detail={exportState.detail} />}
+
                             <div className="flex flex-col sm:flex-row gap-2.5">
                                 <button
                                     type="button"
@@ -186,7 +185,7 @@ export const SongWorkspace: React.FC<SongWorkspaceProps> = ({
                                     {exportState.type === 'chart' ? (
                                         <>
                                             <span className="[&_svg]:text-[#06141a]"><Spinner /></span>
-                                            正在导出…
+                                            正在导出 {Math.round(exportState.progress)}%
                                         </>
                                     ) : (
                                         <>
@@ -202,7 +201,7 @@ export const SongWorkspace: React.FC<SongWorkspaceProps> = ({
                                     disabled={isExporting || files.length === 0}
                                     className="relative overflow-hidden h-[52px] px-5 rounded-[10px] border border-white/[.12] text-slate-200 flex items-center justify-center gap-2.5 font-semibold text-sm backdrop-blur-sm hover:bg-white/[.04] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
-                                    {exportState.type === 'phira' ? <><Spinner />正在压缩…</> : '全部资源 .zip'}
+                                    {exportState.type === 'phira' ? <><Spinner />导出中 {Math.round(exportState.progress)}%</> : '全部资源 .zip'}
                                     {exportState.type === 'phira' && <ProgressBar progress={exportState.progress} className="bg-[#22d3ee]/75" />}
                                 </button>
                             </div>
